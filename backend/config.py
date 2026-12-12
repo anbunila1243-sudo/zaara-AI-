@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -13,6 +13,24 @@ logger = logging.getLogger(__name__)
 
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BACKEND_DIR.parent
+
+# Verified against Groq deprecations/models (Dec 2026):
+# "llama-3.3-70b-versatile" was retired for free/developer tiers on 2026-08-16.
+# "openai/gpt-oss-120b" is an active free-tier production model supporting tool use.
+GROQ_MODEL: str = "openai/gpt-oss-120b"
+
+ALLOWED_APPS: dict[str, list[str]] = {
+    "notepad": ["notepad.exe"],
+    "calc": ["calc.exe"],
+    "chrome": ["chrome.exe"],
+    "vscode": ["code"],
+}
+
+DB_PATH: Path = BACKEND_DIR / "jarvis.db"
+MAX_TOOL_ITERATIONS: int = 5
+HTTP_TIMEOUT_SECONDS: float = 5.0
+REMINDER_MAX_MINUTES: float = 1440.0
+NOTES_LIST_LIMIT: int = 20
 
 
 def _get_float_env(name: str, default: float) -> float:
@@ -43,6 +61,7 @@ def _get_int_env(name: str, default: int) -> int:
 class Settings:
     """Runtime settings for the Jarvis assistant."""
 
+    # Phase 1: Audio, STT, TTS
     whisper_model: str = "small"
     whisper_fallback_model: str = "base"
     whisper_device: str = "cpu"
@@ -63,6 +82,18 @@ class Settings:
     exit_phrases: tuple[str, ...] = ("exit", "bye")
     data_dir: Path = BACKEND_DIR / "data"
     log_level: str = "INFO"
+
+    # Phase 2: Brain, LLM, Tools, SQLite
+    groq_api_key: str = ""
+    groq_model: str = GROQ_MODEL
+    max_tool_iterations: int = MAX_TOOL_ITERATIONS
+    http_timeout_sec: float = HTTP_TIMEOUT_SECONDS
+    db_path: Path = DB_PATH
+    reminder_max_minutes: float = REMINDER_MAX_MINUTES
+    notes_list_limit: int = NOTES_LIST_LIMIT
+    allowed_apps: dict[str, list[str]] = field(
+        default_factory=lambda: {k: list(v) for k, v in ALLOWED_APPS.items()}
+    )
 
     @classmethod
     def from_env(cls, env_file: Path | None = None) -> Settings:
@@ -96,4 +127,17 @@ class Settings:
             or "ta-IN-PallaviNeural",
             data_dir=Path(os.getenv("JARVIS_DATA_DIR", str(BACKEND_DIR / "data"))),
             log_level=os.getenv("JARVIS_LOG_LEVEL", "INFO").strip().upper() or "INFO",
+            groq_api_key=os.getenv("GROQ_API_KEY", "").strip(),
+            groq_model=os.getenv("GROQ_MODEL", GROQ_MODEL).strip() or GROQ_MODEL,
+            max_tool_iterations=_get_int_env(
+                "JARVIS_MAX_TOOL_ITERATIONS", MAX_TOOL_ITERATIONS
+            ),
+            http_timeout_sec=_get_float_env(
+                "JARVIS_HTTP_TIMEOUT_SECONDS", HTTP_TIMEOUT_SECONDS
+            ),
+            db_path=Path(os.getenv("JARVIS_DB_PATH", str(DB_PATH))),
+            reminder_max_minutes=_get_float_env(
+                "JARVIS_REMINDER_MAX_MINUTES", REMINDER_MAX_MINUTES
+            ),
+            notes_list_limit=_get_int_env("JARVIS_NOTES_LIST_LIMIT", NOTES_LIST_LIMIT),
         )

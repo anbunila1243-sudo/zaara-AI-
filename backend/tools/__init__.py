@@ -1,0 +1,20 @@
+"""Jarvis tool modules and unified registration helper."""
+
+from __future__ import annotations
+
+from tools import apps, calculator, notes, reminders, time_tool, weather, wikipedia
+from tools.registry import default_registry, dispatch, get_schemas, tool
+
+__all__ = [
+    "apps",
+    "calculator",
+    "default_registry",
+    "dispatch",
+    "get_schemas",
+    "notes",
+    "reminders",
+    "time_tool",
+    "tool",
+    "weather",
+    "wikipedia",
+]

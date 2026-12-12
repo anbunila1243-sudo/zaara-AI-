@@ -1,19 +1,22 @@
-"""CLI entry point for Jarvis (Phase 1 voice echo loop)."""
+"""CLI entry point for Jarvis (voice loop and --text mode)."""
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 import logging
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
+from typing import Any
 
 # Ensure backend/ imports resolve regardless of working directory.
 _BACKEND_DIR = Path(__file__).resolve().parent
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
+from brain import Brain  # noqa: E402
 from config import Settings  # noqa: E402
 from voice.audio import record_until_silence  # noqa: E402
 from voice.stt import SpeechToText  # noqa: E402
@@ -25,6 +28,11 @@ logger = logging.getLogger(__name__)
 def build_parser() -> argparse.ArgumentParser:
     """Build the CLI argument parser for Jarvis."""
     parser = argparse.ArgumentParser(description="Jarvis local voice assistant")
+    parser.add_argument(
+        "--text",
+        action="store_true",
+        help="Run in text-only CLI mode without microphone or speaker hardware.",
+    )
     parser.add_argument(
         "--model",
         type=str,
@@ -65,16 +73,60 @@ def build_echo_reply(transcript: str, detected_language: str) -> str:
     return f"You said: {transcript}"
 
 
+def run_text_loop(
+    settings: Settings,
+    *,
+    brain: Brain | None = None,
+    input_fn: Callable[[str], str] = input,
+    output_fn: Callable[[str], None] = print,
+) -> int:
+    """Run the interactive text-only CLI loop via brain.run_turn()."""
+    assistant = brain or Brain(settings)
+    history: list[dict[str, Any]] = []
+
+    output_fn(f"Jarvis text mode ready (model: {settings.groq_model}).")
+    output_fn("Type 'exit' or 'bye' to quit.")
+
+    while True:
+        try:
+            user_text = input_fn("\nYou: ").strip()
+        except EOFError:
+            logger.info("EOF received; exiting text loop.")
+            break
+
+        if not user_text:
+            continue
+
+        if is_exit_command(user_text, settings.exit_phrases):
+            output_fn("Goodbye!")
+            break
+
+        history.append({"role": "user", "content": user_text})
+        try:
+            reply = assistant.run_turn(history)
+        except Exception as exc:  # noqa: BLE001 - keep interactive CLI resilient
+            logger.exception("Failed to process text turn")
+            history.pop()
+            output_fn(f"Error: {exc}")
+            continue
+
+        history.append({"role": "assistant", "content": reply})
+        output_fn(f"Jarvis: {reply}")
+
+    return 0
+
+
 def run_voice_loop(
     settings: Settings,
     *,
     stt: SpeechToText | None = None,
     tts: TextToSpeech | None = None,
+    brain: Brain | None = None,
     recorder: Callable[..., object] = record_until_silence,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = print,
 ) -> int:
-    """Run the Phase 1 interactive voice loop until the user says exit/bye."""
+    """Run the interactive voice loop until the user says exit/bye."""
     stt_engine = stt or SpeechToText(
         model_size=settings.whisper_model,
         fallback_model_size=settings.whisper_fallback_model,
@@ -85,8 +137,9 @@ def run_voice_loop(
         voice_en=settings.tts_voice_en,
         voice_ta=settings.tts_voice_ta,
     )
+    history: list[dict[str, Any]] = []
 
-    output_fn("Jarvis Phase 1 (Voice Echo Loop) ready.")
+    output_fn("Jarvis voice loop ready.")
     output_fn(
         f"Whisper model: {settings.whisper_model} "
         f"(fallback: {settings.whisper_fallback_model})"
@@ -135,7 +188,19 @@ def run_voice_loop(
             tts_engine.speak(farewell)
             break
 
-        reply = build_echo_reply(transcript, result.language)
+        if brain is not None:
+            history.append({"role": "user", "content": transcript})
+            try:
+                reply = brain.run_turn(history)
+            except Exception as exc:  # noqa: BLE001 - speak error cleanly
+                logger.exception("Brain turn failed in voice mode")
+                history.pop()
+                reply = f"Sorry, something went wrong: {exc}"
+            else:
+                history.append({"role": "assistant", "content": reply})
+        else:
+            reply = build_echo_reply(transcript, result.language)
+
         output_fn(f"Jarvis: {reply}")
         tts_engine.speak(reply)
 
@@ -154,14 +219,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Parse CLI flags and start Jarvis."""
     args = build_parser().parse_args(argv)
     base = Settings.from_env()
-    settings = Settings(
+    settings = replace(
+        base,
         whisper_model=args.model or base.whisper_model,
         whisper_fallback_model=args.fallback_model or base.whisper_fallback_model,
-        whisper_device=base.whisper_device,
-        whisper_compute_type=base.whisper_compute_type,
-        sample_rate=base.sample_rate,
-        channels=base.channels,
-        chunk_duration_sec=base.chunk_duration_sec,
         rms_threshold=(
             args.rms_threshold if args.rms_threshold is not None else base.rms_threshold
         ),
@@ -170,17 +231,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.silence_duration is not None
             else base.silence_duration_sec
         ),
-        speech_start_timeout_sec=base.speech_start_timeout_sec,
-        max_record_seconds=base.max_record_seconds,
-        pre_roll_seconds=base.pre_roll_seconds,
-        tts_voice_en=base.tts_voice_en,
-        tts_voice_ta=base.tts_voice_ta,
-        exit_phrases=base.exit_phrases,
-        data_dir=base.data_dir,
-        log_level=base.log_level,
     )
     configure_logging(settings.log_level)
-    return run_voice_loop(settings)
+    brain = Brain(settings)
+    if args.text:
+        return run_text_loop(settings, brain=brain)
+    return run_voice_loop(settings, brain=brain)
 
 
 if __name__ == "__main__":
