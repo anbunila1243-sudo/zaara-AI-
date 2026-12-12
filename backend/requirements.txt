@@ -1,0 +1,12 @@
+# Phase 1 dependencies (install faster-whisper with --no-deps on Python 3.15)
+av>=16.0.0
+ctranslate2>=4.0.0,<5.0.0
+edge-tts>=7.0.0
+huggingface-hub>=0.21.0
+miniaudio>=1.60
+numpy>=2.0.0
+pytest>=8.0.0
+python-dotenv>=1.0.0
+sounddevice>=0.5.0
+tokenizers>=0.20.0,<1.0.0
+tqdm>=4.66.0
