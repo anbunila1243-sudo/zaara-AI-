@@ -19,5 +19,9 @@ requests>=2.32.0
 # Phase 3 dependencies (embeddings, no torch)
 fastembed>=0.5.0
 
+# Phase 4 dependencies (web server)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+
 # Dev / tests
 pytest>=8.0.0

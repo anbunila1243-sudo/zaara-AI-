@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import logging
 import re
@@ -96,11 +97,13 @@ class Brain:
         registry: ToolRegistry | None = None,
         memory_store: MemoryStore | None = None,
         system_prompt: str = SYSTEM_PROMPT,
+        on_tool_call: Callable[[str, str], Any] | None = None,
     ) -> None:
         self.settings = settings or Settings.from_env()
         self._client = client
         self.registry = registry or default_registry
         self.system_prompt = system_prompt
+        self.on_tool_call = on_tool_call
         self.model = self.settings.groq_model
         self.max_iterations = max(1, self.settings.max_tool_iterations)
 
@@ -179,7 +182,28 @@ class Brain:
         except Exception:  # noqa: BLE001 - auto-save failure must never break a turn
             logger.exception("Auto-save memory fallback failed.")
 
-    def run_turn(self, history: list[dict[str, Any]]) -> str:
+    def _dispatch_tool(
+        self,
+        fn_name: str,
+        raw_args: Any,
+        on_tool_call: Callable[[str, str], Any] | None = None,
+    ) -> str:
+        """Dispatch a tool via the registry and notify optional tool-call callback."""
+        result = self.registry.dispatch(fn_name, raw_args)
+        callback = on_tool_call if on_tool_call is not None else self.on_tool_call
+        if callback is not None:
+            try:
+                callback(fn_name, result)
+            except Exception:  # noqa: BLE001 - callback errors must not crash brain loop
+                logger.exception("on_tool_call callback failed for '%s'", fn_name)
+        return result
+
+    def run_turn(
+        self,
+        history: list[dict[str, Any]],
+        *,
+        on_tool_call: Callable[[str, str], Any] | None = None,
+    ) -> str:
         """Run one conversation turn with up to `max_iterations` tool calls."""
         client = self._get_client()
         memories, scores = self._recall_memories(history)
@@ -234,7 +258,7 @@ class Brain:
                 fn_name = getattr(fn, "name", "")
                 raw_args = getattr(fn, "arguments", "{}")
                 logger.info("Dispatching tool '%s'", fn_name)
-                result = self.registry.dispatch(fn_name, raw_args)
+                result = self._dispatch_tool(fn_name, raw_args, on_tool_call=on_tool_call)
                 if fn_name == "remember":
                     called_remember = True
                     if result.startswith("I'll remember that: "):
@@ -264,6 +288,7 @@ def run_turn(
     client: Any | None = None,
     registry: ToolRegistry | None = None,
     memory_store: MemoryStore | None = None,
+    on_tool_call: Callable[[str, str], Any] | None = None,
 ) -> str:
     """Convenience function wrapping `Brain.run_turn`."""
     return Brain(
@@ -271,4 +296,5 @@ def run_turn(
         client=client,
         registry=registry,
         memory_store=memory_store,
+        on_tool_call=on_tool_call,
     ).run_turn(history)
