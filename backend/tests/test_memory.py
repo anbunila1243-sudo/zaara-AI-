@@ -197,3 +197,55 @@ def test_brain_logs_recall_failure_and_completes_turn(tmp_path: Path, caplog) ->
     system_msg = client.completions.calls[0]["messages"][0]
     assert "Known about the user" not in system_msg["content"]
 
+
+def test_remember_skips_duplicate_case_insensitive(tmp_path: Path, caplog) -> None:
+    """Duplicate memory text (stripped, case-insensitive) returns existing id without inserting."""
+    store = MemoryStore(
+        db_path=tmp_path / "jarvis.db",
+        embedder=Embedder(embed_fn=_fake_bow_embed),
+    )
+
+    first_id = store.remember("My name is Anbu")
+    with caplog.at_level(logging.INFO):
+        second_id = store.remember("  my name is anbu  ")
+
+    assert second_id == first_id
+    assert store.count() == 1
+    assert any("Duplicate memory skipped" in record.message for record in caplog.records)
+
+
+def test_brain_auto_save_fallback_stores_statement_and_blocks_secrets(
+    tmp_path: Path, caplog
+) -> None:
+    """Auto-save fallback saves matching statements without tool call, skips ?, and refuses secrets."""
+    store = MemoryStore(
+        db_path=tmp_path / "jarvis.db",
+        embedder=Embedder(embed_fn=_fake_bow_embed),
+        top_k=3,
+        min_score=0.2,
+    )
+    client = _FakeGroqClient("Noted!")
+    brain = Brain(
+        Settings(groq_api_key="test-key", db_path=tmp_path / "jarvis.db"),
+        client=client,
+        registry=ToolRegistry(),
+        memory_store=store,
+    )
+
+    with caplog.at_level(logging.INFO):
+        brain.run_turn([{"role": "user", "content": "Naan Chennai-la irukken"}])
+
+    assert store.count() == 1
+    assert "Auto-saved memory #1" in caplog.text
+    assert store.recall_texts("Chennai") == ["Naan Chennai-la irukken"]
+
+    # Questions ending with '?' must not auto-save.
+    brain.run_turn([{"role": "user", "content": "What is my favourite food?"}])
+    assert store.count() == 1
+
+    # Secret statements must be refused even when matching triggers.
+    brain.run_turn([{"role": "user", "content": "My favourite GROQ_API_KEY is gsk_123"}])
+    brain.run_turn([{"role": "user", "content": "My name is Anbu and my password is secret"}])
+    assert store.count() == 1
+
+

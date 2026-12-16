@@ -65,6 +65,14 @@ class MemoryStore:
         if not cleaned:
             raise ValueError("Memory fact cannot be empty.")
 
+        normalized = cleaned.lower()
+        with self._connect() as conn:
+            rows = conn.execute("SELECT id, text FROM memories").fetchall()
+            for existing_id, existing_text in rows:
+                if str(existing_text).strip().lower() == normalized:
+                    logger.info("Duplicate memory skipped (id=%d)", int(existing_id))
+                    return int(existing_id)
+
         vec = normalize_vector(self.embedder.embed_document(cleaned))
         vec_blob = vec.astype(np.float32, copy=False).tobytes()
         created_at = datetime.now().isoformat(timespec="seconds")

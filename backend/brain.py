@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from groq import Groq
@@ -12,7 +13,7 @@ from config import Settings
 from memory.embedder import Embedder
 from memory.store import MemoryStore
 import tools as _tools  # noqa: F401 - ensures default tools are registered
-from tools.memory_tool import configure_memory_store
+from tools.memory_tool import configure_memory_store, detect_secret_reason
 from tools.notes import set_notes_db_path
 from tools.registry import ToolRegistry, default_registry
 
@@ -68,6 +69,20 @@ def _extract_remember_fact(raw_args: Any) -> str:
         if isinstance(parsed, dict):
             return str(parsed.get("fact", "")).strip()
     return ""
+
+
+_AUTO_MEMORY_PATTERN = re.compile(
+    r"\b(?:favourite|favorite|peru|name\s+is|live\s+in|naan|irukken)\b",
+    re.IGNORECASE,
+)
+
+
+def _should_auto_remember(user_message: str) -> bool:
+    """Return True when a user statement matches personal-fact triggers."""
+    cleaned = user_message.strip()
+    if not cleaned or cleaned.endswith("?"):
+        return False
+    return _AUTO_MEMORY_PATTERN.search(cleaned) is not None
 
 
 class Brain:
@@ -141,6 +156,29 @@ class Brain:
         memories, _ = self._recall_memories(history)
         return self._format_system_prompt(memories)
 
+    def _maybe_auto_save_memory(self, history: list[dict[str, Any]], called_remember: bool) -> None:
+        """Deterministic fallback to store personal statements if LLM skipped remember."""
+        if called_remember:
+            return
+
+        user_msg = _latest_user_message(history)
+        if not _should_auto_remember(user_msg):
+            return
+
+        secret_reason = detect_secret_reason(user_msg)
+        if secret_reason is not None:
+            logger.warning(
+                "Auto-save memory skipped due to sensitive content (%s).",
+                secret_reason,
+            )
+            return
+
+        try:
+            memory_id = self.memory_store.remember(user_msg)
+            logger.info("Auto-saved memory #%d", memory_id)
+        except Exception:  # noqa: BLE001 - auto-save failure must never break a turn
+            logger.exception("Auto-save memory fallback failed.")
+
     def run_turn(self, history: list[dict[str, Any]]) -> str:
         """Run one conversation turn with up to `max_iterations` tool calls."""
         client = self._get_client()
@@ -160,6 +198,7 @@ class Brain:
             *history,
         ]
         schemas = self.registry.get_schemas()
+        called_remember = False
 
         for iteration in range(1, self.max_iterations + 1):
             logger.debug("Brain iteration %d/%d (model=%s)", iteration, self.max_iterations, self.model)
@@ -177,6 +216,7 @@ class Brain:
 
             if not tool_calls:
                 reply = (getattr(message, "content", None) or "").strip()
+                self._maybe_auto_save_memory(history, called_remember)
                 logger.info("Brain produced final reply (%d chars) in %d iteration(s)", len(reply), iteration)
                 return reply
 
@@ -196,6 +236,7 @@ class Brain:
                 logger.info("Dispatching tool '%s'", fn_name)
                 result = self.registry.dispatch(fn_name, raw_args)
                 if fn_name == "remember":
+                    called_remember = True
                     if result.startswith("I'll remember that: "):
                         saved_text = result.removeprefix("I'll remember that: ")
                         logger.info("Remember tool saved: %s", saved_text)
