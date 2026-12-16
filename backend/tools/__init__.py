@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
-from tools import apps, calculator, notes, reminders, time_tool, weather, wikipedia
+from tools import (
+    apps,
+    calculator,
+    memory_tool,
+    notes,
+    reminders,
+    time_tool,
+    weather,
+    wikipedia,
+)
 from tools.registry import default_registry, dispatch, get_schemas, tool
 
 __all__ = [
@@ -11,6 +20,7 @@ __all__ = [
     "default_registry",
     "dispatch",
     "get_schemas",
+    "memory_tool",
     "notes",
     "reminders",
     "time_tool",

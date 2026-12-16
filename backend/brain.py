@@ -1,14 +1,18 @@
-"""Groq LLM tool-calling loop for Jarvis."""
+"""Groq LLM tool-calling loop with semantic memory injection for Jarvis."""
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
 from groq import Groq
 
 from config import Settings
+from memory.embedder import Embedder
+from memory.store import MemoryStore
 import tools as _tools  # noqa: F401 - ensures default tools are registered
+from tools.memory_tool import configure_memory_store
 from tools.notes import set_notes_db_path
 from tools.registry import ToolRegistry, default_registry
 
@@ -20,7 +24,7 @@ SYSTEM_PROMPT = (
     "Always reply in the same language the user used (Tamil in Tamil script if the user used Tamil, "
     "or English if the user used English). "
     "Use the available tools whenever you need current time, calculations, weather, Wikipedia info, "
-    "reminders, notes, allowlisted apps, or YouTube search, and never fabricate tool outputs."
+    "reminders, notes, long-term memory, allowlisted apps, or YouTube search, and never fabricate tool outputs."
 )
 
 
@@ -42,8 +46,32 @@ def _serialize_tool_calls(tool_calls: list[Any]) -> list[dict[str, Any]]:
     return serialized
 
 
+def _latest_user_message(history: list[dict[str, Any]]) -> str:
+    """Return the content of the most recent user message in history."""
+    for message in reversed(history):
+        if message.get("role") == "user":
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+    return ""
+
+
+def _extract_remember_fact(raw_args: Any) -> str:
+    """Extract the 'fact' string from raw remember tool arguments if present."""
+    if isinstance(raw_args, dict):
+        return str(raw_args.get("fact", "")).strip()
+    if isinstance(raw_args, str) and raw_args.strip():
+        try:
+            parsed = json.loads(raw_args)
+        except json.JSONDecodeError:
+            return ""
+        if isinstance(parsed, dict):
+            return str(parsed.get("fact", "")).strip()
+    return ""
+
+
 class Brain:
-    """Orchestrates LLM completions and bounded tool-calling loops via Groq."""
+    """Orchestrates LLM completions, semantic memory recall, and tool loops via Groq."""
 
     def __init__(
         self,
@@ -51,6 +79,7 @@ class Brain:
         *,
         client: Any | None = None,
         registry: ToolRegistry | None = None,
+        memory_store: MemoryStore | None = None,
         system_prompt: str = SYSTEM_PROMPT,
     ) -> None:
         self.settings = settings or Settings.from_env()
@@ -59,7 +88,18 @@ class Brain:
         self.system_prompt = system_prompt
         self.model = self.settings.groq_model
         self.max_iterations = max(1, self.settings.max_tool_iterations)
+
         set_notes_db_path(self.settings.db_path)
+        self.memory_store = memory_store or MemoryStore(
+            db_path=self.settings.db_path,
+            embedder=Embedder(
+                model_name=self.settings.embedding_model,
+                fallback_model_name=self.settings.embedding_fallback_model,
+            ),
+            top_k=self.settings.memory_top_k,
+            min_score=self.settings.memory_min_score,
+        )
+        configure_memory_store(self.memory_store)
 
     def _get_client(self) -> Any:
         """Return an initialized Groq client, reading GROQ_API_KEY from Settings."""
@@ -73,11 +113,50 @@ class Brain:
         self._client = Groq(api_key=api_key)
         return self._client
 
+    def _recall_memories(self, history: list[dict[str, Any]]) -> tuple[list[str], list[float]]:
+        """Recall top relevant user memories and optional similarity scores."""
+        query = _latest_user_message(history)
+        if not query:
+            return [], []
+
+        try:
+            if hasattr(self.memory_store, "recall"):
+                matches = self.memory_store.recall(query)
+                return [m.text for m in matches], [float(m.score) for m in matches]
+            return self.memory_store.recall_texts(query), []
+        except Exception:  # noqa: BLE001 - memory recall failure must never break a turn
+            logger.exception("Memory recall failed; continuing without injected memories.")
+            return [], []
+
+    def _format_system_prompt(self, memories: list[str]) -> str:
+        """Format the system prompt, injecting recalled memories when present."""
+        if not memories:
+            return self.system_prompt
+
+        bullet_list = "\n".join(f"- {item}" for item in memories)
+        return f"{self.system_prompt}\n\nKnown about the user:\n{bullet_list}"
+
+    def _build_system_prompt(self, history: list[dict[str, Any]]) -> str:
+        """Inject top relevant user memories into the system prompt if available."""
+        memories, _ = self._recall_memories(history)
+        return self._format_system_prompt(memories)
+
     def run_turn(self, history: list[dict[str, Any]]) -> str:
         """Run one conversation turn with up to `max_iterations` tool calls."""
         client = self._get_client()
+        memories, scores = self._recall_memories(history)
+        if scores:
+            logger.info(
+                "Recalled %d memories (scores=%s)",
+                len(memories),
+                [round(score, 4) for score in scores],
+            )
+        else:
+            logger.info("Recalled %d memories", len(memories))
+
+        system_content = self._format_system_prompt(memories)
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": self.system_prompt},
+            {"role": "system", "content": system_content},
             *history,
         ]
         schemas = self.registry.get_schemas()
@@ -116,6 +195,15 @@ class Brain:
                 raw_args = getattr(fn, "arguments", "{}")
                 logger.info("Dispatching tool '%s'", fn_name)
                 result = self.registry.dispatch(fn_name, raw_args)
+                if fn_name == "remember":
+                    if result.startswith("I'll remember that: "):
+                        saved_text = result.removeprefix("I'll remember that: ")
+                        logger.info("Remember tool saved: %s", saved_text)
+                    elif "cannot remember" in result.lower() or result.startswith("Error"):
+                        logger.info("Remember tool did not save: %s", result)
+                    else:
+                        saved_text = _extract_remember_fact(raw_args) or result
+                        logger.info("Remember tool saved: %s", saved_text)
                 messages.append(
                     {
                         "role": "tool",
@@ -134,6 +222,12 @@ def run_turn(
     settings: Settings | None = None,
     client: Any | None = None,
     registry: ToolRegistry | None = None,
+    memory_store: MemoryStore | None = None,
 ) -> str:
     """Convenience function wrapping `Brain.run_turn`."""
-    return Brain(settings=settings, client=client, registry=registry).run_turn(history)
+    return Brain(
+        settings=settings,
+        client=client,
+        registry=registry,
+        memory_store=memory_store,
+    ).run_turn(history)

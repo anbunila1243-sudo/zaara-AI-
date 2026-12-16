@@ -32,6 +32,15 @@ HTTP_TIMEOUT_SECONDS: float = 5.0
 REMINDER_MAX_MINUTES: float = 1440.0
 NOTES_LIST_LIMIT: int = 20
 
+# Phase 3: Multilingual semantic memory
+# Primary fastembed model: "intfloat/multilingual-e5-small" (384 dims)
+# Fallback sentence-transformers model (used when fastembed/onnxruntime is unavailable,
+# e.g., Python 3.15 without onnxruntime wheels): "paraphrase-multilingual-MiniLM-L12-v2" (384 dims)
+MEMORY_TOP_K: int = 3
+MEMORY_MIN_SCORE: float = 0.35
+EMBEDDING_MODEL: str = "intfloat/multilingual-e5-small"
+EMBEDDING_FALLBACK_MODEL: str = "paraphrase-multilingual-MiniLM-L12-v2"
+
 
 def _get_float_env(name: str, default: float) -> float:
     """Read a float environment variable, falling back to default if invalid."""
@@ -95,6 +104,12 @@ class Settings:
         default_factory=lambda: {k: list(v) for k, v in ALLOWED_APPS.items()}
     )
 
+    # Phase 3: Memory
+    memory_top_k: int = MEMORY_TOP_K
+    memory_min_score: float = MEMORY_MIN_SCORE
+    embedding_model: str = EMBEDDING_MODEL
+    embedding_fallback_model: str = EMBEDDING_FALLBACK_MODEL
+
     @classmethod
     def from_env(cls, env_file: Path | None = None) -> Settings:
         """Load settings from `.env` and environment variables."""
@@ -140,4 +155,24 @@ class Settings:
                 "JARVIS_REMINDER_MAX_MINUTES", REMINDER_MAX_MINUTES
             ),
             notes_list_limit=_get_int_env("JARVIS_NOTES_LIST_LIMIT", NOTES_LIST_LIMIT),
+            memory_top_k=_get_int_env(
+                "MEMORY_TOP_K",
+                _get_int_env("JARVIS_MEMORY_TOP_K", MEMORY_TOP_K),
+            ),
+            memory_min_score=_get_float_env(
+                "MEMORY_MIN_SCORE",
+                _get_float_env("JARVIS_MEMORY_MIN_SCORE", MEMORY_MIN_SCORE),
+            ),
+            embedding_model=(
+                os.getenv("EMBEDDING_MODEL")
+                or os.getenv("JARVIS_EMBEDDING_MODEL")
+                or EMBEDDING_MODEL
+            ).strip()
+            or EMBEDDING_MODEL,
+            embedding_fallback_model=(
+                os.getenv("EMBEDDING_FALLBACK_MODEL")
+                or os.getenv("JARVIS_EMBEDDING_FALLBACK_MODEL")
+                or EMBEDDING_FALLBACK_MODEL
+            ).strip()
+            or EMBEDDING_FALLBACK_MODEL,
         )
