@@ -6,8 +6,8 @@ export default {
     extend: {
       fontFamily: {
         sans: [
+          '"Inter"',
           '"Noto Sans Tamil"',
-          '"Nirmala UI"',
           "system-ui",
           "-apple-system",
           "BlinkMacSystemFont",

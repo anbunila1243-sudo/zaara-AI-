@@ -1,64 +1,113 @@
-import { useEffect, useRef } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
+import { ToolRow, getToolBadgeClass } from "./ToolRow";
 
-const MAX_RESULT_LENGTH = 140;
+export function ToolLogPanel({ toolCalls, highlighted = false }) {
+  const [selectedTool, setSelectedTool] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const deferredQuery = useDeferredValue(searchQuery);
 
-function truncateResult(text) {
-  if (!text) {
-    return "(empty)";
-  }
-  if (text.length <= MAX_RESULT_LENGTH) {
-    return text;
-  }
-  return `${text.slice(0, MAX_RESULT_LENGTH)}...`;
-}
-
-export function ToolLogPanel({ toolCalls }) {
-  const bottomRef = useRef(null);
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  const toolCounts = useMemo(() => {
+    const counts = new Map();
+    for (const entry of toolCalls) {
+      counts.set(entry.name, (counts.get(entry.name) || 0) + 1);
+    }
+    return Array.from(counts.entries());
   }, [toolCalls]);
 
+  const activeTool =
+    selectedTool && toolCounts.some(([name]) => name === selectedTool)
+      ? selectedTool
+      : null;
+
+  const filteredCalls = useMemo(() => {
+    const q = deferredQuery.trim().toLowerCase();
+    const reversed = [...toolCalls].reverse();
+    return reversed.filter((entry) => {
+      if (activeTool && entry.name !== activeTool) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      return (
+        entry.name.toLowerCase().includes(q) ||
+        entry.result.toLowerCase().includes(q)
+      );
+    });
+  }, [toolCalls, activeTool, deferredQuery]);
+
+  const toggleToolFilter = (name) => {
+    setSelectedTool((prev) => (prev === name ? null : name));
+  };
+
   return (
-    <section className="flex h-full min-h-0 flex-col rounded-2xl border border-slate-800/80 bg-slate-900/50">
-      <header className="flex items-center justify-between border-b border-slate-800/80 px-4 py-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-          Tool-Call Log
-        </h2>
-        <span className="rounded-md bg-slate-800 px-2 py-0.5 text-xs text-slate-400">
-          {toolCalls.length}
-        </span>
+    <section
+      aria-label="Tool activity"
+      className={`cmd-card flex min-h-[15rem] flex-1 flex-col border ${
+        highlighted ? "ring-1 ring-red-500/60" : ""
+      }`}
+    >
+      <header
+        className="space-y-2 border-b px-4 py-3"
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="cmd-text-primary text-xs font-semibold uppercase tracking-[0.16em]">
+            Tool Activity
+          </h2>
+          <span className="cmd-elevated cmd-text-secondary rounded-md border px-2 py-0.5 text-xs font-medium">
+            {toolCalls.length}
+          </span>
+        </div>
+
+        {toolCounts.length > 0 && (
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by tool">
+            {toolCounts.map(([name, count]) => {
+              const isActive = activeTool === name;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => toggleToolFilter(name)}
+                  aria-pressed={isActive}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium transition ${getToolBadgeClass(
+                    name
+                  )} ${isActive ? "ring-2 ring-red-500/75" : "opacity-85 hover:opacity-100"}`}
+                >
+                  <span>{name}</span>
+                  <span>{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Filter tools or results..."
+          aria-label="Search tool calls"
+          className="cmd-elevated cmd-text-primary w-full rounded-lg border px-3 py-1.5 text-xs placeholder:text-zinc-500"
+        />
       </header>
 
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+      <div
+        tabIndex={0}
+        aria-label="Tool-call entries"
+        className="flex-1 space-y-2 overflow-y-auto p-4 font-sans"
+      >
         {toolCalls.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-center text-sm text-slate-500">
+          <div className="cmd-text-muted flex h-full items-center justify-center text-center text-sm">
             Tool calls and results will appear here.
           </div>
+        ) : filteredCalls.length === 0 ? (
+          <div className="cmd-text-muted flex h-full items-center justify-center text-center text-sm">
+            No matching tool calls.
+          </div>
         ) : (
-          toolCalls.map((entry) => (
-            <div
-              key={entry.id}
-              className="rounded-xl border border-slate-800 bg-slate-950/70 p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-mono text-xs font-semibold text-amber-300">
-                  {entry.name}
-                </span>
-                <span className="shrink-0 font-mono text-[11px] text-slate-500">
-                  {entry.timestamp}
-                </span>
-              </div>
-              <p
-                title={entry.result}
-                className="mt-1.5 break-words font-sans text-xs leading-relaxed text-slate-300"
-              >
-                {truncateResult(entry.result)}
-              </p>
-            </div>
-          ))
+          filteredCalls.map((entry) => <ToolRow key={entry.id} entry={entry} />)
         )}
-        <div ref={bottomRef} />
       </div>
     </section>
   );

@@ -1,61 +1,139 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ClockCard } from "./components/ClockCard";
+import { HeaderBar } from "./components/HeaderBar";
+import { IconRail } from "./components/IconRail";
 import { MessageInput } from "./components/MessageInput";
+import { QuickActionsCard } from "./components/QuickActionsCard";
 import { StatusOrb } from "./components/StatusOrb";
 import { ToolLogPanel } from "./components/ToolLogPanel";
 import { TranscriptPanel } from "./components/TranscriptPanel";
-import { useJarvisSocket } from "./hooks/useJarvisSocket";
+import { useChat } from "./state/useChat";
+
+function getInitialTheme() {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function"
+  ) {
+    return window.matchMedia("(prefers-color-scheme: light)").matches
+      ? "light"
+      : "dark";
+  }
+  return "dark";
+}
 
 export default function App() {
-  const { connected, assistantState, messages, toolCalls, sendUserText } =
-    useJarvisSocket();
+  const { messages, status, toolCalls, connected, send, retryLast, clear } =
+    useChat();
+  const [theme, setTheme] = useState(getInitialTheme);
+  const [confirmingClear, setConfirmingClear] = useState(false);
+  const [activeSection, setActiveSection] = useState("chat");
+
+  const chatSectionRef = useRef(null);
+  const toolsSectionRef = useRef(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  }, []);
+
+  const handleRequestClear = useCallback(() => {
+    if (messages.length > 0) {
+      setConfirmingClear(true);
+    }
+  }, [messages.length]);
+
+  const handleConfirmClear = useCallback(() => {
+    clear();
+    setConfirmingClear(false);
+  }, [clear]);
+
+  const handleCancelClear = useCallback(() => {
+    setConfirmingClear(false);
+  }, []);
+
+  const handleSelectSection = useCallback((section) => {
+    setActiveSection(section);
+    const target =
+      section === "tools" ? toolsSectionRef.current : chatSectionRef.current;
+    target?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }, []);
 
   return (
-    <div className="flex h-screen flex-col bg-slate-950 text-slate-100">
-      <header className="flex items-center justify-between border-b border-slate-800/80 bg-slate-900/40 px-6 py-3.5">
-        <div className="flex items-center gap-3">
-          <span className="h-2.5 w-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.8)]" />
-          <h1 className="text-base font-semibold tracking-wide text-slate-100">
-            JARVIS
-          </h1>
-          <span className="hidden text-xs text-slate-500 sm:inline">
-            Local Bilingual Assistant
-          </span>
-        </div>
+    <div
+      data-theme={theme}
+      className={`${theme === "dark" ? "dark" : ""} cmd-backdrop flex h-dvh min-h-screen flex-col overflow-hidden`}
+    >
+      <HeaderBar
+        connected={connected}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+      />
 
-        <div
-          className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium ${
-            connected
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-              : "border-rose-500/30 bg-rose-500/10 text-rose-300"
-          }`}
-        >
-          <span
-            className={`h-2 w-2 rounded-full ${
-              connected ? "bg-emerald-400" : "bg-rose-400"
-            }`}
-          />
-          {connected ? "connected" : "disconnected"}
-        </div>
-      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 min-[1100px]:flex-row min-[1100px]:overflow-hidden">
+        <IconRail
+          activeSection={activeSection}
+          onSelectSection={handleSelectSection}
+        />
 
-      <main className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-12">
-        <div className="min-h-0 lg:col-span-4">
-          <TranscriptPanel messages={messages} />
-        </div>
+        <main className="flex min-h-0 flex-1 flex-col gap-4 min-[1100px]:grid min-[1100px]:grid-cols-12">
+          <div className="order-1 min-h-[19rem] min-[1100px]:order-2 min-[1100px]:col-span-4 min-[1100px]:min-h-0">
+            <StatusOrb status={status} connected={connected} />
+          </div>
 
-        <div className="min-h-[18rem] lg:col-span-4">
-          <StatusOrb state={assistantState} connected={connected} />
-        </div>
+          <div
+            ref={chatSectionRef}
+            className="order-2 min-h-[20rem] min-[1100px]:order-1 min-[1100px]:col-span-4 min-[1100px]:min-h-0"
+          >
+            <TranscriptPanel
+              messages={messages}
+              thinking={status === "thinking"}
+              connected={connected}
+              highlighted={activeSection === "chat"}
+              confirmingClear={confirmingClear}
+              onRequestClear={handleRequestClear}
+              onConfirmClear={handleConfirmClear}
+              onCancelClear={handleCancelClear}
+              onSendSuggestion={send}
+              onRetry={retryLast}
+            />
+          </div>
 
-        <div className="min-h-0 lg:col-span-4">
-          <ToolLogPanel toolCalls={toolCalls} />
-        </div>
-      </main>
+          <div className="contents min-[1100px]:order-3 min-[1100px]:col-span-4 min-[1100px]:flex min-[1100px]:min-h-0 min-[1100px]:flex-col min-[1100px]:gap-4">
+            <div className="order-5 min-[1100px]:order-1">
+              <ClockCard />
+            </div>
 
-      <footer className="px-4 pb-4">
+            <div
+              ref={toolsSectionRef}
+              className="order-3 flex min-h-[15rem] flex-col min-[1100px]:order-2 min-[1100px]:min-h-0 min-[1100px]:flex-1"
+            >
+              <ToolLogPanel
+                toolCalls={toolCalls}
+                highlighted={activeSection === "tools"}
+              />
+            </div>
+
+            <div className="order-4 min-[1100px]:order-3">
+              <QuickActionsCard
+                connected={connected}
+                thinking={status === "thinking"}
+                onSelectAction={send}
+              />
+            </div>
+          </div>
+        </main>
+      </div>
+
+      <footer className="cmd-header shrink-0 border-t px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <MessageInput
           connected={connected}
-          thinking={assistantState === "thinking"}
-          onSend={sendUserText}
+          thinking={status === "thinking"}
+          onSend={send}
+          onRequestClear={handleRequestClear}
         />
       </footer>
     </div>
