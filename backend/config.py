@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import socket
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -13,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 BACKEND_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = BACKEND_DIR.parent
+
+ASSISTANT_NAME: str = "Zaara"
 
 # Verified against Groq deprecations/models (Dec 2026):
 # "llama-3.3-70b-versatile" was retired for free/developer tiers on 2026-08-16.
@@ -25,6 +28,31 @@ ALLOWED_APPS: dict[str, list[str]] = {
     "chrome": ["chrome.exe"],
     "vscode": ["code"],
 }
+
+ALLOWED_URLS: dict[str, str] = {
+    "google": "https://www.google.com",
+    "youtube": "https://www.youtube.com",
+    "youtube_music": "https://music.youtube.com",
+    "thehindu": "https://www.thehindu.com",
+    "wikipedia": "https://en.wikipedia.org",
+}
+
+NEWS_RSS_URL: str = "https://www.thehindu.com/news/national/feeder/default.rss"
+CACHE_TTL_SECONDS: int = 600
+DEFAULT_HOST: str = "127.0.0.1"
+LAN_HOST: str = "0.0.0.0"
+DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+)
+
+DEFAULT_USER_SETTINGS: dict[str, str] = {
+    "user_name": "Anbu",
+    "countdown_title": "New Year 2027",
+    "countdown_date": "2027-01-01",
+    "tts_enabled": "false",
+}
+ALLOWED_SETTING_KEYS: frozenset[str] = frozenset(DEFAULT_USER_SETTINGS.keys())
 
 DB_PATH: Path = BACKEND_DIR / "jarvis.db"
 MAX_TOOL_ITERATIONS: int = 5
@@ -64,6 +92,104 @@ def _get_int_env(name: str, default: int) -> int:
     except ValueError:
         logger.warning("Invalid int for %s=%r; using default %s", name, raw, default)
         return default
+
+
+def _is_lan_enabled() -> bool:
+    """Return True when LAN access is enabled via JARVIS_LAN=1."""
+    return os.getenv("JARVIS_LAN", "").strip() == "1"
+
+
+def _is_public_enabled() -> bool:
+    """Return True when public deployment mode is enabled via ZAARA_PUBLIC=1."""
+    return os.getenv("ZAARA_PUBLIC", "").strip() == "1"
+
+
+def _detect_lan_ip() -> str | None:
+    """Return the machine's non-loopback LAN IPv4 address if detectable."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127.") and ip != "0.0.0.0":
+                return ip
+    except OSError:
+        pass
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = str(info[4][0])
+            if ip and not ip.startswith("127.") and ip != "0.0.0.0":
+                return ip
+    except OSError:
+        pass
+
+    return None
+
+
+def _parse_cors_origins(raw: str | None) -> tuple[str, ...]:
+    """Parse comma-separated CORS origins, trimming whitespace and rejecting wildcards."""
+    if not raw:
+        return ()
+    origins: list[str] = []
+    for item in raw.split(","):
+        cleaned = item.strip().rstrip("/")
+        if cleaned == "*":
+            logger.warning("Ignoring wildcard '*' in CORS origins configuration.")
+            continue
+        if cleaned and cleaned not in origins:
+            origins.append(cleaned)
+    return tuple(origins)
+
+
+def resolve_host(
+    lan_enabled: bool | None = None,
+    public_enabled: bool | None = None,
+) -> str:
+    """Return `0.0.0.0` when public or LAN access is enabled, otherwise `127.0.0.1`."""
+    public = _is_public_enabled() if public_enabled is None else public_enabled
+    lan = _is_lan_enabled() if lan_enabled is None else lan_enabled
+    return LAN_HOST if (public or lan) else DEFAULT_HOST
+
+
+def resolve_cors_origins(
+    lan_enabled: bool | None = None,
+    raw_origins: str | None = None,
+    *,
+    public_enabled: bool | None = None,
+) -> tuple[str, ...]:
+    """Build allowed CORS origins; public mode reads ZAARA_CORS_ORIGINS only (default empty)."""
+    public = _is_public_enabled() if public_enabled is None else public_enabled
+    if public:
+        public_raw = (
+            os.getenv("ZAARA_CORS_ORIGINS") if raw_origins is None else raw_origins
+        )
+        return _parse_cors_origins(public_raw)
+
+    enabled = _is_lan_enabled() if lan_enabled is None else lan_enabled
+    env_origins = (
+        os.getenv("JARVIS_CORS_ORIGINS") if raw_origins is None else raw_origins
+    )
+
+    origins: list[str] = list(DEFAULT_CORS_ORIGINS)
+    for origin in _parse_cors_origins(env_origins):
+        if origin not in origins:
+            origins.append(origin)
+    for origin in _parse_cors_origins(os.getenv("ZAARA_CORS_ORIGINS")):
+        if origin not in origins:
+            origins.append(origin)
+
+    if enabled:
+        lan_ip = _detect_lan_ip()
+        if lan_ip:
+            lan_origin = f"http://{lan_ip}:5173"
+            if lan_origin not in origins:
+                origins.append(lan_origin)
+
+    return tuple(origins)
+
+
+HOST: str = resolve_host()
+CORS_ORIGINS: tuple[str, ...] = resolve_cors_origins()
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +235,12 @@ class Settings:
     memory_min_score: float = MEMORY_MIN_SCORE
     embedding_model: str = EMBEDDING_MODEL
     embedding_fallback_model: str = EMBEDDING_FALLBACK_MODEL
+
+    # Server / network / public security
+    host: str = DEFAULT_HOST
+    cors_origins: tuple[str, ...] = DEFAULT_CORS_ORIGINS
+    public_mode: bool = False
+    access_token: str = ""
 
     @classmethod
     def from_env(cls, env_file: Path | None = None) -> Settings:
@@ -175,4 +307,8 @@ class Settings:
                 or EMBEDDING_FALLBACK_MODEL
             ).strip()
             or EMBEDDING_FALLBACK_MODEL,
+            host=resolve_host(),
+            cors_origins=resolve_cors_origins(),
+            public_mode=_is_public_enabled(),
+            access_token=os.getenv("ZAARA_ACCESS_TOKEN", "").strip(),
         )

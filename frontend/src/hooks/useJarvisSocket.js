@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getDefaultWsUrl } from "../lib/backendConfig";
 
-const DEFAULT_WS_URL = "ws://127.0.0.1:8000/ws";
+export { getDefaultWsUrl };
+
 const RECONNECT_DELAY_MS = 2000;
 
 function formatTimestamp() {
@@ -11,7 +13,7 @@ function formatTimestamp() {
   });
 }
 
-export function useJarvisSocket(url = DEFAULT_WS_URL) {
+export function useJarvisSocket(url = getDefaultWsUrl()) {
   const [connected, setConnected] = useState(false);
   const [assistantState, setAssistantState] = useState("idle");
   const [messages, setMessages] = useState([]);

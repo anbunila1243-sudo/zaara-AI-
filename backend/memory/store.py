@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import logging
 from pathlib import Path
+import re
 import sqlite3
 
 import numpy as np
@@ -14,6 +15,18 @@ from config import DB_PATH, MEMORY_MIN_SCORE, MEMORY_TOP_K
 from memory.embedder import Embedder, normalize_vector
 
 logger = logging.getLogger(__name__)
+
+_SECRET_PATTERN = re.compile(
+    r"\b(?:groq_api_key|password|passcode|api[_ ]?key|secret[_ ]?key|access[_ ]?token|auth[_ ]?token|token)\b"
+    r"|\b(?:gsk_[A-Za-z0-9_-]{3,}|sk-[A-Za-z0-9_-]{8,}|gh[po]_[A-Za-z0-9]{8,}|AIza[A-Za-z0-9_-]{8,})\b"
+    r"|(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)",
+    re.IGNORECASE,
+)
+
+
+def _contains_secret(text: str) -> bool:
+    """Return True if text appears to contain an API key, token, password, or card."""
+    return _SECRET_PATTERN.search(text) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +77,9 @@ class MemoryStore:
         cleaned = fact.strip()
         if not cleaned:
             raise ValueError("Memory fact cannot be empty.")
+        if _contains_secret(cleaned):
+            logger.warning("Refused to store sensitive secret in memory.")
+            raise ValueError("Refused to store sensitive secret or credential.")
 
         normalized = cleaned.lower()
         with self._connect() as conn:

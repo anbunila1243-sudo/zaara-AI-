@@ -11,14 +11,25 @@ import sys
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 
 # Ensure backend/ imports resolve regardless of working directory.
 _BACKEND_DIR = Path(__file__).resolve().parent
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
+from api.routes import router as api_router  # noqa: E402
 from brain import Brain  # noqa: E402
 from config import Settings  # noqa: E402
+from security import (  # noqa: E402
+    PublicToolRegistry,
+    SlidingWindowRateLimiter,
+    check_rate_limit,
+    is_request_authorized,
+    validate_startup_settings,
+)
+from storage.db import init_db  # noqa: E402
+from tools.registry import default_registry  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +50,12 @@ def _build_connection_brain(
             return instance
 
     settings = getattr(app.state, "settings", None)
-    return Brain(settings=settings, on_tool_call=emit_tool_call)
+    registry = (
+        PublicToolRegistry(default_registry)
+        if settings is not None and settings.public_mode
+        else None
+    )
+    return Brain(settings=settings, registry=registry, on_tool_call=emit_tool_call)
 
 
 def create_app(
@@ -48,9 +64,23 @@ def create_app(
     brain_factory: Callable[..., Any] | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application."""
-    application = FastAPI(title="Jarvis Assistant Server")
-    application.state.settings = settings or Settings.from_env()
+    application = FastAPI(title="Zaara")
+    active_settings = settings or Settings.from_env()
+    validate_startup_settings(active_settings)
+    application.state.settings = active_settings
     application.state.brain_factory = brain_factory
+    application.state.rate_limiter = SlidingWindowRateLimiter()
+    application.state.weather_cache = None
+    application.state.news_cache = None
+    init_db(active_settings.db_path)
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(active_settings.cors_origins),
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+    )
+    application.include_router(api_router)
 
     @application.get("/health")
     async def health() -> dict[str, str]:
@@ -60,6 +90,12 @@ def create_app(
     @application.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:
         """Handle interactive text turns over WebSocket with state and tool events."""
+        provided_token = websocket.query_params.get("token")
+        if not is_request_authorized(application.state.settings, provided_token):
+            logger.warning("Rejected unauthorized WebSocket connection")
+            await websocket.close(code=1008)
+            return
+
         await websocket.accept()
         history: list[dict[str, Any]] = []
         loop = asyncio.get_running_loop()
@@ -101,6 +137,15 @@ def create_app(
                 if not user_text:
                     continue
 
+                if not check_rate_limit(websocket, "ws"):
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "message": "Rate limit exceeded (max 30 requests per minute).",
+                        }
+                    )
+                    continue
+
                 history.append({"role": "user", "content": user_text})
                 await websocket.send_json({"type": "state", "value": "thinking"})
 
@@ -126,9 +171,9 @@ app = create_app()
 if __name__ == "__main__":
     import uvicorn
 
-    cfg = Settings.from_env()
+    cfg = app.state.settings
     logging.basicConfig(
         level=getattr(logging, cfg.log_level.upper(), logging.INFO),
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    uvicorn.run(app, host=cfg.host, port=8000)

@@ -20,9 +20,9 @@ def _fire_reminder(message: str) -> None:
     logger.info("Reminder fired: %s", message)
     try:
         notification.notify(
-            title="Jarvis Reminder",
+            title="Zaara Reminder",
             message=message,
-            app_name="Jarvis",
+            app_name="Zaara",
             timeout=10,
         )
     except Exception:  # noqa: BLE001 - notification backend must not crash timer thread

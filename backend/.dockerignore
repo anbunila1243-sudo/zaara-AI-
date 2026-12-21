@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+.venv
+venv
+jarvis.db
+*.db
+*.sqlite
+*.sqlite3
+__pycache__
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.git
+data/

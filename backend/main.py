@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the CLI argument parser for Jarvis."""
-    parser = argparse.ArgumentParser(description="Jarvis local voice assistant")
+    parser = argparse.ArgumentParser(description="Zaara local voice assistant")
     parser.add_argument(
         "--text",
         action="store_true",
@@ -84,7 +84,7 @@ def run_text_loop(
     assistant = brain or Brain(settings)
     history: list[dict[str, Any]] = []
 
-    output_fn(f"Jarvis text mode ready (model: {settings.groq_model}).")
+    output_fn(f"Zaara text mode ready (model: {settings.groq_model}).")
     output_fn("Type 'exit' or 'bye' to quit.")
 
     while True:
@@ -111,7 +111,7 @@ def run_text_loop(
             continue
 
         history.append({"role": "assistant", "content": reply})
-        output_fn(f"Jarvis: {reply}")
+        output_fn(f"Zaara: {reply}")
 
     return 0
 
@@ -139,7 +139,7 @@ def run_voice_loop(
     )
     history: list[dict[str, Any]] = []
 
-    output_fn("Jarvis voice loop ready.")
+    output_fn("Zaara voice loop ready.")
     output_fn(
         f"Whisper model: {settings.whisper_model} "
         f"(fallback: {settings.whisper_fallback_model})"
@@ -184,7 +184,7 @@ def run_voice_loop(
 
         if is_exit_command(transcript, settings.exit_phrases):
             farewell = "Goodbye!"
-            output_fn(f"Jarvis: {farewell}")
+            output_fn(f"Zaara: {farewell}")
             tts_engine.speak(farewell)
             break
 
@@ -201,7 +201,7 @@ def run_voice_loop(
         else:
             reply = build_echo_reply(transcript, result.language)
 
-        output_fn(f"Jarvis: {reply}")
+        output_fn(f"Zaara: {reply}")
         tts_engine.speak(reply)
 
     return 0

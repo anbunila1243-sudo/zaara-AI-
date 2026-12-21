@@ -1,7 +1,35 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
 import { ToolRow, getToolBadgeClass } from "./ToolRow";
 
-export function ToolLogPanel({ toolCalls, highlighted = false }) {
+const ToolFilterChip = memo(function ToolFilterChip({
+  name,
+  count,
+  isActive,
+  onToggle,
+}) {
+  const handleClick = useCallback(() => {
+    onToggle(name);
+  }, [onToggle, name]);
+
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      aria-pressed={isActive}
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium transition ${getToolBadgeClass(
+        name,
+      )} ${isActive ? "ring-2 ring-red-500/75" : "opacity-85 hover:opacity-100"}`}
+    >
+      <span>{name}</span>
+      <span>{count}</span>
+    </button>
+  );
+});
+
+export const ToolLogPanel = memo(function ToolLogPanel({
+  toolCalls,
+  highlighted = false,
+}) {
   const [selectedTool, setSelectedTool] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const deferredQuery = useDeferredValue(searchQuery);
@@ -14,10 +42,13 @@ export function ToolLogPanel({ toolCalls, highlighted = false }) {
     return Array.from(counts.entries());
   }, [toolCalls]);
 
-  const activeTool =
-    selectedTool && toolCounts.some(([name]) => name === selectedTool)
-      ? selectedTool
-      : null;
+  const activeTool = useMemo(
+    () =>
+      selectedTool && toolCounts.some(([name]) => name === selectedTool)
+        ? selectedTool
+        : null,
+    [selectedTool, toolCounts],
+  );
 
   const filteredCalls = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
@@ -36,14 +67,18 @@ export function ToolLogPanel({ toolCalls, highlighted = false }) {
     });
   }, [toolCalls, activeTool, deferredQuery]);
 
-  const toggleToolFilter = (name) => {
+  const toggleToolFilter = useCallback((name) => {
     setSelectedTool((prev) => (prev === name ? null : name));
-  };
+  }, []);
+
+  const handleSearchChange = useCallback((event) => {
+    setSearchQuery(event.target.value);
+  }, []);
 
   return (
     <section
       aria-label="Tool activity"
-      className={`cmd-card flex min-h-[15rem] flex-1 flex-col border ${
+      className={`glass-card cmd-card flex min-h-[15rem] flex-1 flex-col border ${
         highlighted ? "ring-1 ring-red-500/60" : ""
       }`}
     >
@@ -61,31 +96,27 @@ export function ToolLogPanel({ toolCalls, highlighted = false }) {
         </div>
 
         {toolCounts.length > 0 && (
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by tool">
-            {toolCounts.map(([name, count]) => {
-              const isActive = activeTool === name;
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  onClick={() => toggleToolFilter(name)}
-                  aria-pressed={isActive}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium transition ${getToolBadgeClass(
-                    name
-                  )} ${isActive ? "ring-2 ring-red-500/75" : "opacity-85 hover:opacity-100"}`}
-                >
-                  <span>{name}</span>
-                  <span>{count}</span>
-                </button>
-              );
-            })}
+          <div
+            className="flex flex-wrap gap-1.5"
+            role="group"
+            aria-label="Filter by tool"
+          >
+            {toolCounts.map(([name, count]) => (
+              <ToolFilterChip
+                key={name}
+                name={name}
+                count={count}
+                isActive={activeTool === name}
+                onToggle={toggleToolFilter}
+              />
+            ))}
           </div>
         )}
 
         <input
           type="search"
           value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
+          onChange={handleSearchChange}
           placeholder="Filter tools or results..."
           aria-label="Search tool calls"
           className="cmd-elevated cmd-text-primary w-full rounded-lg border px-3 py-1.5 text-xs placeholder:text-zinc-500"
@@ -106,9 +137,11 @@ export function ToolLogPanel({ toolCalls, highlighted = false }) {
             No matching tool calls.
           </div>
         ) : (
-          filteredCalls.map((entry) => <ToolRow key={entry.id} entry={entry} />)
+          filteredCalls.map((entry, index) => (
+            <ToolRow key={entry.id} entry={entry} isNewest={index === 0} />
+          ))
         )}
       </div>
     </section>
   );
-}
+});

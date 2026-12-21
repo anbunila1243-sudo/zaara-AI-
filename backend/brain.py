@@ -21,7 +21,7 @@ from tools.registry import ToolRegistry, default_registry
 logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = (
-    "You are Jarvis, a helpful local voice assistant. "
+    "You are Zaara, a helpful local voice assistant. "
     "Give short, natural, speakable replies without heavy markdown formatting. "
     "Always reply in the same language the user used (Tamil in Tamil script if the user used Tamil, "
     "or English if the user used English). "
@@ -72,18 +72,82 @@ def _extract_remember_fact(raw_args: Any) -> str:
     return ""
 
 
-_AUTO_MEMORY_PATTERN = re.compile(
-    r"\b(?:favourite|favorite|peru|name\s+is|live\s+in|naan|irukken)\b",
+_NAME_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\ben\s+peru\s+(?P<val>[^.!?\n,;]+)", re.IGNORECASE),
+    re.compile(r"\bmy\s+name\s+is\s+(?P<val>[^.!?\n,;]+)", re.IGNORECASE),
+)
+
+_LOCATION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bnaan\s+(?P<val>.+?)[-\s]+la\s+irukken\b", re.IGNORECASE),
+    re.compile(r"\bi\s+live\s+in\s+(?P<val>[^.!?\n,;]+)", re.IGNORECASE),
+)
+
+_FAVOURITE_KV_PATTERN = re.compile(
+    r"\bfavou?rite(?:\s+(?P<cat>[A-Za-z0-9_]+))?\s*(?:\bis\b|:|=)\s*(?P<val>[^.!?\n,;]+)",
+    re.IGNORECASE,
+)
+_FAVOURITE_PAIR_PATTERN = re.compile(
+    r"\bfavou?rite\s+(?P<cat>[A-Za-z0-9_]+)\s+(?P<val>[^.!?\n,;]+)",
+    re.IGNORECASE,
+)
+_FAVOURITE_SIMPLE_PATTERN = re.compile(
+    r"\bfavou?rite\s+(?P<val>[^.!?\n,;]+)",
+    re.IGNORECASE,
+)
+_EXTRA_SECRET_PATTERN = re.compile(
+    r"\b(?:groq_api_key|password|passcode|token)\b",
     re.IGNORECASE,
 )
 
 
-def _should_auto_remember(user_message: str) -> bool:
-    """Return True when a user statement matches personal-fact triggers."""
+def _clean_captured_value(raw: str) -> str:
+    """Trim whitespace and trailing punctuation from a captured statement value."""
+    return raw.strip(" \t\r\n.!?,;:\"'")
+
+
+def _extract_auto_memory_fact(user_message: str) -> str | None:
+    """Extract a concise normalized fact from supported personal statements."""
     cleaned = user_message.strip()
     if not cleaned or cleaned.endswith("?"):
-        return False
-    return _AUTO_MEMORY_PATTERN.search(cleaned) is not None
+        return None
+
+    for pattern in _NAME_PATTERNS:
+        match = pattern.search(cleaned)
+        if match:
+            value = _clean_captured_value(match.group("val"))
+            if value:
+                return f"Name: {value}"
+
+    for pattern in _LOCATION_PATTERNS:
+        match = pattern.search(cleaned)
+        if match:
+            value = _clean_captured_value(match.group("val"))
+            if value:
+                return f"Location: {value}"
+
+    fav_kv = _FAVOURITE_KV_PATTERN.search(cleaned)
+    if fav_kv:
+        raw_cat = fav_kv.group("cat")
+        value = _clean_captured_value(fav_kv.group("val"))
+        if value:
+            if raw_cat:
+                return f"Favourite {raw_cat.strip().lower()}: {value}"
+            return f"Favourite: {value}"
+
+    fav_pair = _FAVOURITE_PAIR_PATTERN.search(cleaned)
+    if fav_pair:
+        category = fav_pair.group("cat").strip().lower()
+        value = _clean_captured_value(fav_pair.group("val"))
+        if category and value:
+            return f"Favourite {category}: {value}"
+
+    fav_simple = _FAVOURITE_SIMPLE_PATTERN.search(cleaned)
+    if fav_simple:
+        value = _clean_captured_value(fav_simple.group("val"))
+        if value:
+            return f"Favourite: {value}"
+
+    return None
 
 
 class Brain:
@@ -160,15 +224,20 @@ class Brain:
         return self._format_system_prompt(memories)
 
     def _maybe_auto_save_memory(self, history: list[dict[str, Any]], called_remember: bool) -> None:
-        """Deterministic fallback to store personal statements if LLM skipped remember."""
+        """Deterministic fallback to store captured personal facts if LLM skipped remember."""
         if called_remember:
             return
 
         user_msg = _latest_user_message(history)
-        if not _should_auto_remember(user_msg):
+        fact = _extract_auto_memory_fact(user_msg)
+        if fact is None:
             return
 
-        secret_reason = detect_secret_reason(user_msg)
+        secret_reason = detect_secret_reason(user_msg) or detect_secret_reason(fact)
+        if secret_reason is None and (
+            _EXTRA_SECRET_PATTERN.search(user_msg) or _EXTRA_SECRET_PATTERN.search(fact)
+        ):
+            secret_reason = "sensitive credential"
         if secret_reason is not None:
             logger.warning(
                 "Auto-save memory skipped due to sensitive content (%s).",
@@ -177,7 +246,7 @@ class Brain:
             return
 
         try:
-            memory_id = self.memory_store.remember(user_msg)
+            memory_id = self.memory_store.remember(fact)
             logger.info("Auto-saved memory #%d", memory_id)
         except Exception:  # noqa: BLE001 - auto-save failure must never break a turn
             logger.exception("Auto-save memory fallback failed.")
@@ -277,6 +346,7 @@ class Brain:
                     }
                 )
 
+        self._maybe_auto_save_memory(history, called_remember)
         logger.warning("Brain stopped after reaching max_iterations=%d", self.max_iterations)
         return "I reached the maximum tool steps for this request. Please try asking in a simpler way."
 

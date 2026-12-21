@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { formatFullDateTime, formatShortTime } from "./formatTime";
 
 const BADGE_PALETTE = [
@@ -17,7 +17,7 @@ export function getToolBadgeClass(name) {
   return BADGE_PALETTE[hash % BADGE_PALETTE.length];
 }
 
-export const ToolRow = memo(function ToolRow({ entry }) {
+export const ToolRow = memo(function ToolRow({ entry, isNewest = false }) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
   const timerRef = useRef(null);
@@ -30,7 +30,7 @@ export const ToolRow = memo(function ToolRow({ entry }) {
     };
   }, []);
 
-  const handleCopy = async () => {
+  const handleCopy = useCallback(async () => {
     try {
       await navigator.clipboard?.writeText(entry.result || "");
       setCopied(true);
@@ -44,12 +44,20 @@ export const ToolRow = memo(function ToolRow({ entry }) {
     } catch {
       setCopied(false);
     }
-  };
+  }, [entry.result]);
+
+  const handleToggleExpand = useCallback(() => {
+    setExpanded((prev) => !prev);
+  }, []);
 
   const displayResult = entry.result || "(empty)";
 
   return (
-    <article className="cmd-elevated rounded-xl border p-3">
+    <article
+      className={`cmd-elevated rounded-xl border p-3 ${
+        isNewest ? "tool-row-newest" : "tool-row-enter"
+      }`}
+    >
       <div className="flex items-center justify-between gap-2">
         <span
           className={`inline-flex max-w-[70%] truncate rounded-md border px-2 py-0.5 font-mono text-xs font-semibold ${getToolBadgeClass(
@@ -87,7 +95,7 @@ export const ToolRow = memo(function ToolRow({ entry }) {
 
       <button
         type="button"
-        onClick={() => setExpanded((prev) => !prev)}
+        onClick={handleToggleExpand}
         aria-expanded={expanded}
         className="cmd-text-muted mt-1.5 text-[11px] font-medium underline underline-offset-2 transition hover:opacity-85"
       >

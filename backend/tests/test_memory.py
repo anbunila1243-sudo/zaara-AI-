@@ -9,6 +9,7 @@ import re
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from brain import Brain
 from config import Settings
@@ -214,17 +215,15 @@ def test_remember_skips_duplicate_case_insensitive(tmp_path: Path, caplog) -> No
     assert any("Duplicate memory skipped" in record.message for record in caplog.records)
 
 
-def test_brain_auto_save_fallback_stores_statement_and_blocks_secrets(
-    tmp_path: Path, caplog
-) -> None:
-    """Auto-save fallback saves matching statements without tool call, skips ?, and refuses secrets."""
+def test_brain_auto_save_fallback_stores_favourite_statement(tmp_path: Path, caplog) -> None:
+    """Statement 'en favourite food briyani' with no tool call stores one captured-fact row."""
     store = MemoryStore(
         db_path=tmp_path / "jarvis.db",
         embedder=Embedder(embed_fn=_fake_bow_embed),
         top_k=3,
         min_score=0.2,
     )
-    client = _FakeGroqClient("Noted!")
+    client = _FakeGroqClient("Briyani is delicious!")
     brain = Brain(
         Settings(groq_api_key="test-key", db_path=tmp_path / "jarvis.db"),
         client=client,
@@ -233,19 +232,87 @@ def test_brain_auto_save_fallback_stores_statement_and_blocks_secrets(
     )
 
     with caplog.at_level(logging.INFO):
-        brain.run_turn([{"role": "user", "content": "Naan Chennai-la irukken"}])
+        brain.run_turn([{"role": "user", "content": "en favourite food briyani"}])
 
     assert store.count() == 1
     assert "Auto-saved memory #1" in caplog.text
-    assert store.recall_texts("Chennai") == ["Naan Chennai-la irukken"]
+    assert store.recall_texts("briyani") == ["Favourite food: briyani"]
 
-    # Questions ending with '?' must not auto-save.
+
+def test_brain_auto_save_fallback_stores_name_and_location(tmp_path: Path, caplog) -> None:
+    """Name and location statements store captured facts when no tool call occurs."""
+    store = MemoryStore(
+        db_path=tmp_path / "jarvis.db",
+        embedder=Embedder(embed_fn=_fake_bow_embed),
+        top_k=3,
+        min_score=0.2,
+    )
+    client = _FakeGroqClient("Vanakkam Anbu!")
+    brain = Brain(
+        Settings(groq_api_key="test-key", db_path=tmp_path / "jarvis.db"),
+        client=client,
+        registry=ToolRegistry(),
+        memory_store=store,
+    )
+
+    with caplog.at_level(logging.INFO):
+        brain.run_turn([{"role": "user", "content": "En peru Anbu"}])
+        brain.run_turn([{"role": "user", "content": "Naan Chennai-la irukken"}])
+
+    assert store.count() == 2
+    assert "Auto-saved memory #1" in caplog.text
+    assert "Auto-saved memory #2" in caplog.text
+    assert store.recall_texts("Anbu") == ["Name: Anbu"]
+    assert store.recall_texts("Chennai") == ["Location: Chennai"]
+
+
+def test_brain_auto_save_fallback_skips_questions(tmp_path: Path) -> None:
+    """Question ending with '?' stores nothing."""
+    store = MemoryStore(
+        db_path=tmp_path / "jarvis.db",
+        embedder=Embedder(embed_fn=_fake_bow_embed),
+        top_k=3,
+        min_score=0.2,
+    )
+    client = _FakeGroqClient("I don't know yet.")
+    brain = Brain(
+        Settings(groq_api_key="test-key", db_path=tmp_path / "jarvis.db"),
+        client=client,
+        registry=ToolRegistry(),
+        memory_store=store,
+    )
+
+    brain.run_turn([{"role": "user", "content": "En peru enna?"}])
+    brain.run_turn([{"role": "user", "content": "en favourite food enna?"}])
     brain.run_turn([{"role": "user", "content": "What is my favourite food?"}])
-    assert store.count() == 1
+    assert store.count() == 0
 
-    # Secret statements must be refused even when matching triggers.
+
+def test_brain_auto_save_fallback_blocks_secrets(tmp_path: Path) -> None:
+    """Secret statements store nothing via auto-save fallback or direct store.remember."""
+    store = MemoryStore(
+        db_path=tmp_path / "jarvis.db",
+        embedder=Embedder(embed_fn=_fake_bow_embed),
+        top_k=3,
+        min_score=0.2,
+    )
+    client = _FakeGroqClient("I won't save secrets.")
+    brain = Brain(
+        Settings(groq_api_key="test-key", db_path=tmp_path / "jarvis.db"),
+        client=client,
+        registry=ToolRegistry(),
+        memory_store=store,
+    )
+
     brain.run_turn([{"role": "user", "content": "My favourite GROQ_API_KEY is gsk_123"}])
+    brain.run_turn([{"role": "user", "content": "My favourite token abc123"}])
     brain.run_turn([{"role": "user", "content": "My name is Anbu and my password is secret"}])
-    assert store.count() == 1
+    with pytest.raises(ValueError):
+        store.remember("my GROQ_API_KEY is gsk_123")
+    with pytest.raises(ValueError):
+        store.remember("my token is abc123")
+    with pytest.raises(ValueError):
+        store.remember("my password is secret")
+    assert store.count() == 0
 
 

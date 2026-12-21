@@ -7,7 +7,7 @@ describe("MessageInput", () => {
     const onSend = vi.fn(() => true);
     render(<MessageInput connected={true} thinking={false} onSend={onSend} />);
 
-    const input = screen.getByPlaceholderText("Ask Jarvis anything...");
+    const input = screen.getByPlaceholderText("Ask Zaara anything...");
 
     fireEvent.change(input, { target: { value: "Line 1" } });
     fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
@@ -25,13 +25,13 @@ describe("MessageInput", () => {
       <MessageInput connected={true} thinking={true} onSend={onSend} />
     );
 
-    const input = screen.getByPlaceholderText("Ask Jarvis anything...");
+    const input = screen.getByPlaceholderText("Ask Zaara anything...");
     const sendButton = screen.getByRole("button", { name: "Send message" });
 
     fireEvent.change(input, { target: { value: "Hello" } });
     expect(sendButton).toBeDisabled();
     expect(
-      screen.getByText("Jarvis is thinking — wait for the reply to finish.")
+      screen.getByText("Zaara is thinking — wait for the reply to finish.")
     ).toBeInTheDocument();
 
     fireEvent.keyDown(input, { key: "Enter", shiftKey: false });
@@ -55,7 +55,7 @@ describe("MessageInput", () => {
       />
     );
 
-    const input = screen.getByPlaceholderText("Ask Jarvis anything...");
+    const input = screen.getByPlaceholderText("Ask Zaara anything...");
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(document.activeElement).toBe(input);
 

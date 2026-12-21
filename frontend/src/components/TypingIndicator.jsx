@@ -17,14 +17,14 @@ export function TypingIndicator() {
   return (
     <div className="flex flex-col items-start">
       <div className="mb-1 flex items-center gap-2 px-1">
-        <span className="cmd-text-secondary text-xs font-medium">Jarvis</span>
+        <span className="cmd-text-secondary text-xs font-medium">Zaara</span>
         <span className="cmd-text-muted text-[11px]">
           Thinking {elapsedSec.toFixed(1)}s
         </span>
       </div>
       <div
         role="status"
-        aria-label={`Jarvis is thinking, ${elapsedSec.toFixed(1)} seconds elapsed`}
+        aria-label={`Zaara is thinking, ${elapsedSec.toFixed(1)} seconds elapsed`}
         className="inline-flex items-center gap-1.5 rounded-2xl rounded-bl-sm border px-4 py-3"
         style={{
           backgroundColor: "var(--bubble-assistant-bg)",

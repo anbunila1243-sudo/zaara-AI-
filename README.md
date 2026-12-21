@@ -50,3 +50,30 @@ Optional CLI flags:
 cd jarvis\backend
 .\.venv\Scripts\pytest.exe -v
 ```
+
+## Public deployment
+
+When hosting Zaara publicly (for example, Render or Railway for `backend/` plus Vercel/Netlify for `frontend/`), enable public security mode with `ZAARA_PUBLIC=1`.
+
+### Required environment variables
+
+Backend (`backend/`):
+- `ZAARA_PUBLIC=1` — enables public security checks and disables desktop-only features. The server refuses to start if required secrets are missing.
+- `GROQ_API_KEY` — Groq API key (read from environment only; never commit `.env`).
+- `ZAARA_ACCESS_TOKEN` — shared secret token required on all `/api/*` requests (`Authorization: Bearer <token>`) and `/ws?token=<token>` connections.
+- `ZAARA_CORS_ORIGINS` — comma-separated list of allowed frontend origins (for example `https://your-app.vercel.app`). Defaults to empty; wildcards (`*`) are ignored.
+
+Frontend (`frontend/`):
+- `VITE_API_BASE` — public HTTPS URL of the backend service (for example `https://zaara-api.onrender.com`).
+- `VITE_ACCESS_TOKEN` — matches `ZAARA_ACCESS_TOKEN` on the backend.
+
+> **Security warning:** Any `VITE_*` variable is compiled into the client JavaScript bundle and is visible in DevTools to anyone who opens the site. `VITE_ACCESS_TOKEN` acts only as a basic access gate to deter casual/bot hits, **not** true user-level security.
+
+### What is disabled in public mode (`ZAARA_PUBLIC=1`)
+
+- `POST /api/open-app` and `POST /api/open-url` return HTTP `403` (`{"error": "not available on public server"}`).
+- Desktop-only tools (`open_app`, `play_youtube`, and desktop-notification `set_reminder`) are removed from LLM tool schemas and blocked if dispatched.
+- `GET /api/system` disables `psutil` host telemetry and returns `null` metrics with a `note`.
+- Local microphone capture and speaker playback (`backend/voice/*`) are not used by the public web server.
+- `/health` remains public (`{"status": "ok"}`), while `/api/tts` and `/ws` chat turns are rate-limited to 30 requests/minute per client IP.
+

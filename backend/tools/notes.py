@@ -41,7 +41,7 @@ def _connect(db_path: Path | None = None) -> sqlite3.Connection:
 
 @tool(
     name="save_note",
-    description="Save a short text note to Jarvis's SQLite notes database.",
+    description="Save a short text note to Zaara's SQLite notes database.",
     params={
         "text": {
             "type": "string",
@@ -71,7 +71,7 @@ def save_note(text: str, db_path: Path | None = None) -> str:
 
 @tool(
     name="list_notes",
-    description="List recently saved notes from Jarvis's SQLite notes database.",
+    description="List recently saved notes from Zaara's SQLite notes database.",
     params={},
 )
 def list_notes(db_path: Path | None = None) -> str:

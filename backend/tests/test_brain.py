@@ -124,7 +124,7 @@ def test_brain_stops_at_max_five_iterations() -> None:
 
 def test_cli_text_loop() -> None:
     """--text loop sends user input to brain.run_turn and exits cleanly on 'bye'."""
-    prompts = iter(["Hello Jarvis", "bye"])
+    prompts = iter(["Hello Zaara", "bye"])
     outputs: list[str] = []
 
     class _StubBrain:
@@ -139,5 +139,5 @@ def test_cli_text_loop() -> None:
     )
 
     assert code == 0
-    assert any("Jarvis: Reply to: Hello Jarvis" in line for line in outputs)
+    assert any("Zaara: Reply to: Hello Zaara" in line for line in outputs)
     assert outputs[-1] == "Goodbye!"

@@ -39,19 +39,8 @@ _WMO_CODES: dict[int, str] = {
 }
 
 
-@tool(
-    name="get_weather",
-    description="Get current weather conditions for a city using Open-Meteo.",
-    params={
-        "city": {
-            "type": "string",
-            "description": "City name, e.g. 'Chennai' or 'London'.",
-            "required": True,
-        }
-    },
-)
-def get_weather(city: str) -> str:
-    """Fetch current weather for a city using Open-Meteo without an API key."""
+def fetch_weather_data(city: str) -> dict[str, object] | None:
+    """Fetch structured Open-Meteo weather data for a city, or None if not found."""
     cleaned_city = city.strip()
     if not cleaned_city:
         raise ValueError("City name cannot be empty.")
@@ -66,7 +55,7 @@ def get_weather(city: str) -> str:
     results = geo_data.get("results") or []
     if not results:
         logger.info("Weather lookup: city not found for %r", cleaned_city)
-        return f"City '{cleaned_city}' not found."
+        return None
 
     place = results[0]
     lat = place["latitude"]
@@ -92,11 +81,44 @@ def get_weather(city: str) -> str:
     humidity = current.get("relative_humidity_2m")
     wind = current.get("wind_speed_10m")
     code = current.get("weather_code")
-    condition = _WMO_CODES.get(int(code), f"weather code {code}") if code is not None else "unknown conditions"
+    condition = (
+        _WMO_CODES.get(int(code), f"weather code {code}")
+        if code is not None
+        else "unknown conditions"
+    )
+
+    return {
+        "city": resolved_name,
+        "location": location_label,
+        "temperature_c": temp,
+        "feels_like_c": feels_like,
+        "humidity": humidity,
+        "wind_kmh": wind,
+        "condition": condition,
+    }
+
+
+@tool(
+    name="get_weather",
+    description="Get current weather conditions for a city using Open-Meteo.",
+    params={
+        "city": {
+            "type": "string",
+            "description": "City name, e.g. 'Chennai' or 'London'.",
+            "required": True,
+        }
+    },
+)
+def get_weather(city: str) -> str:
+    """Fetch current weather for a city using Open-Meteo without an API key."""
+    cleaned_city = city.strip()
+    data = fetch_weather_data(cleaned_city)
+    if data is None:
+        return f"City '{cleaned_city}' not found."
 
     summary = (
-        f"Weather in {location_label}: {condition}, {temp}°C"
-        f" (feels like {feels_like}°C), humidity {humidity}%, wind {wind} km/h."
+        f"Weather in {data['location']}: {data['condition']}, {data['temperature_c']}°C"
+        f" (feels like {data['feels_like_c']}°C), humidity {data['humidity']}%, wind {data['wind_kmh']} km/h."
     )
     logger.debug("get_weather(%r) -> %s", cleaned_city, summary)
     return summary
