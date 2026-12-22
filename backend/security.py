@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 import json
 import logging
+import os
 import secrets
 import threading
 import time
@@ -122,6 +123,39 @@ def validate_startup_settings(settings: Settings) -> None:
         )
 
 
+def parse_cors_origins(raw: str | None) -> list[str]:
+    """Parse comma-separated CORS origins, trimming whitespace, quotes, and slashes."""
+    if not raw:
+        return []
+    cleaned_raw = raw.strip().strip("\"'")
+    origins: list[str] = []
+    for item in cleaned_raw.split(","):
+        origin = item.strip().strip("\"'").rstrip("/")
+        if not origin:
+            continue
+        if origin == "*":
+            logger.warning("Ignoring wildcard '*' in CORS origins configuration.")
+            continue
+        if origin not in origins:
+            origins.append(origin)
+    return origins
+
+
+def resolve_cors_origins_for_app(settings: Settings) -> list[str]:
+    """Resolve CORS allow_origins cleanly from settings and os.environ['ZAARA_CORS_ORIGINS']."""
+    origins: list[str] = []
+    for item in settings.cors_origins:
+        for origin in parse_cors_origins(item):
+            if origin not in origins:
+                origins.append(origin)
+
+    for origin in parse_cors_origins(os.environ.get("ZAARA_CORS_ORIGINS")):
+        if origin not in origins:
+            origins.append(origin)
+
+    return origins
+
+
 def is_public_mode(conn: HTTPConnection) -> bool:
     """Return True when the FastAPI app is configured with ZAARA_PUBLIC=1."""
     settings: Settings | None = getattr(conn.app.state, "settings", None)
@@ -166,6 +200,9 @@ def is_request_authorized(settings: Settings | None, provided_token: str | None)
 
 def require_api_auth(request: Request) -> None:
     """FastAPI dependency enforcing Bearer token authentication on /api/* routes."""
+    if request.method == "OPTIONS":
+        return
+
     settings: Settings | None = getattr(request.app.state, "settings", None)
     provided = extract_bearer_token(request.headers.get("Authorization"))
     if not is_request_authorized(settings, provided):

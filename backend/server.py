@@ -26,6 +26,7 @@ from security import (  # noqa: E402
     SlidingWindowRateLimiter,
     check_rate_limit,
     is_request_authorized,
+    resolve_cors_origins_for_app,
     validate_startup_settings,
 )
 from storage.db import init_db  # noqa: E402
@@ -74,11 +75,20 @@ def create_app(
     application.state.news_cache = None
     init_db(active_settings.db_path)
 
+    cors_origins = resolve_cors_origins_for_app(active_settings)
+    if not logging.getLogger().handlers and not logger.handlers:
+        logging.basicConfig(
+            level=getattr(logging, active_settings.log_level.upper(), logging.INFO),
+            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        )
+    logger.info("CORS allow_origins configured: %s", cors_origins)
+
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=list(active_settings.cors_origins),
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_origins=cors_origins,
+        allow_methods=["*"],
         allow_headers=["*"],
+        allow_credentials=False,
     )
     application.include_router(api_router)
 
