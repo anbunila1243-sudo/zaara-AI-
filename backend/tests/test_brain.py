@@ -99,7 +99,7 @@ def test_brain_returns_tool_exception_to_model_without_crashing() -> None:
 
 
 def test_brain_stops_at_max_five_iterations() -> None:
-    """Tool-calling loop stops after 5 iterations even if model keeps calling tools."""
+    """Tool-calling loop stops after 5 tool iterations and makes one final call with tools=None."""
     reg = ToolRegistry()
 
     @tool(name="ping", description="Ping.", params={}, registry=reg)
@@ -109,7 +109,8 @@ def test_brain_stops_at_max_five_iterations() -> None:
     looping_response = _make_response(
         tool_calls=[_make_tool_call("call_loop", "ping", "{}")]
     )
-    client = _FakeGroqClient([looping_response])
+    final_response = _make_response(content="Final answer from existing results.")
+    client = _FakeGroqClient([looping_response] * 5 + [final_response])
 
     brain = Brain(
         Settings(groq_api_key="test-key", max_tool_iterations=5),
@@ -118,8 +119,19 @@ def test_brain_stops_at_max_five_iterations() -> None:
     )
     reply = brain.run_turn([{"role": "user", "content": "Loop forever"}])
 
-    assert len(client.completions.calls) == 5
-    assert "maximum tool steps" in reply.lower()
+    assert len(client.completions.calls) == 6
+    tool_enabled_calls = [
+        call for call in client.completions.calls if call.get("tools") is not None
+    ]
+    no_tool_calls = [
+        call for call in client.completions.calls if call.get("tools") is None
+    ]
+    assert len(tool_enabled_calls) == 5
+    assert len(tool_enabled_calls) <= 5
+    assert len(no_tool_calls) == 1
+    assert client.completions.calls[-1].get("tools") is None
+    assert "Do not call any more tools." in no_tool_calls[0]["messages"][-1]["content"]
+    assert reply == "Final answer from existing results."
 
 
 def test_cli_text_loop() -> None:

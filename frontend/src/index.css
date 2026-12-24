@@ -57,6 +57,36 @@
   inherits: true;
   initial-value: rgba(255, 59, 59, 0.55);
 }
+@property --atom-c1 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #60a5fa;
+}
+@property --atom-c2 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #e879f9;
+}
+@property --atom-c3 {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #a78bfa;
+}
+@property --atom-core-center {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ffffff;
+}
+@property --atom-core-mid {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f0abfc;
+}
+@property --atom-spark {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #ffffff;
+}
 
 :root,
 [data-theme="dark"] {
@@ -375,6 +405,23 @@
   --inf-anim: infinity-breathe 4s ease-in-out infinite;
   --inf-dashed-anim: orb-spin-cw 40s linear infinite;
   --inf-spin-play: running;
+  --atom-c1: #60a5fa;
+  --atom-c2: #e879f9;
+  --atom-c3: #a78bfa;
+  --atom-core-center: #ffffff;
+  --atom-core-mid: #f0abfc;
+  --atom-spark: #ffffff;
+  --atom-glow-opacity: 0.7;
+  --atom-filter-opacity: 0.7;
+  --atom-outline-opacity: 0;
+  --atom-dur-1: 14s;
+  --atom-dur-2: 20s;
+  --atom-dur-3: 28s;
+  --atom-core-anim: atom-core-breathe 2.4s ease-in-out infinite;
+  --atom-spin-play: running;
+  --atom-orbit-1-anim: orb-spin-cw var(--atom-dur-1) linear infinite;
+  --atom-orbit-2-anim: orb-spin-ccw var(--atom-dur-2) linear infinite;
+  --atom-orbit-3-anim: orb-spin-cw var(--atom-dur-3) linear infinite;
   position: relative;
   overflow: hidden;
   border-radius: 16px;
@@ -389,7 +436,13 @@
     --inf-stop-edge 400ms ease,
     --inf-stop-mid 400ms ease,
     --inf-dot 400ms ease,
-    --inf-glow 400ms ease;
+    --inf-glow 400ms ease,
+    --atom-c1 400ms ease,
+    --atom-c2 400ms ease,
+    --atom-c3 400ms ease,
+    --atom-core-center 400ms ease,
+    --atom-core-mid 400ms ease,
+    --atom-spark 400ms ease;
 }
 
 .orb-stage[data-state="thinking"] {
@@ -412,6 +465,13 @@
   --inf-anim: infinity-breathe 1.2s ease-in-out infinite;
   --inf-dashed-anim: orb-spin-cw 40s linear infinite;
   --inf-spin-play: running;
+  --atom-glow-opacity: 1;
+  --atom-filter-opacity: 1;
+  --atom-dur-1: 7s;
+  --atom-dur-2: 10s;
+  --atom-dur-3: 14s;
+  --atom-core-anim: atom-core-breathe 1s ease-in-out infinite;
+  --atom-spin-play: running;
 }
 
 .orb-stage[data-state="speaking"] {
@@ -434,6 +494,18 @@
   --inf-anim: infinity-breathe 1.8s ease-in-out infinite;
   --inf-dashed-anim: orb-spin-cw 40s linear infinite;
   --inf-spin-play: running;
+  --atom-c1: #34d399;
+  --atom-c2: #2dd4bf;
+  --atom-c3: #60a5fa;
+  --atom-core-mid: #6ee7b7;
+  --atom-spark: #d1fae5;
+  --atom-glow-opacity: 0.85;
+  --atom-filter-opacity: 0.9;
+  --atom-dur-1: 10s;
+  --atom-dur-2: 14s;
+  --atom-dur-3: 20s;
+  --atom-core-anim: atom-core-breathe 1.8s ease-in-out infinite;
+  --atom-spin-play: running;
 }
 
 .orb-stage[data-state="disconnected"],
@@ -456,6 +528,18 @@
   --inf-anim: none;
   --inf-dashed-anim: none;
   --inf-spin-play: paused;
+  --atom-c1: #6b7280;
+  --atom-c2: #6b7280;
+  --atom-c3: #6b7280;
+  --atom-core-center: #d1d5db;
+  --atom-core-mid: #6b7280;
+  --atom-glow-opacity: 0.25;
+  --atom-filter-opacity: 0.55;
+  --atom-core-anim: none;
+  --atom-spin-play: paused;
+  --atom-orbit-1-anim: none;
+  --atom-orbit-2-anim: none;
+  --atom-orbit-3-anim: none;
 }
 
 .orb-stage-vignette {
@@ -621,6 +705,58 @@
   transition: stroke 400ms ease;
 }
 
+/* Atom-style glowing orbit visual */
+.jarvis-atom-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(70%, 320px);
+  aspect-ratio: 1 / 1;
+  margin: auto;
+}
+
+.jarvis-atom-orbits {
+  transition: opacity 400ms ease;
+}
+
+.jarvis-atom-orbit {
+  transform-origin: 0 0;
+  animation-play-state: var(--atom-spin-play);
+}
+
+.jarvis-atom-orbit--1 {
+  animation: var(--atom-orbit-1-anim);
+  animation-play-state: var(--atom-spin-play);
+}
+
+.jarvis-atom-orbit--2 {
+  animation: var(--atom-orbit-2-anim);
+  animation-play-state: var(--atom-spin-play);
+}
+
+.jarvis-atom-orbit--3 {
+  animation: var(--atom-orbit-3-anim);
+  animation-play-state: var(--atom-spin-play);
+}
+
+.jarvis-atom-strand {
+  transition: stroke 400ms ease, opacity 400ms ease;
+}
+
+.jarvis-atom-stop {
+  transition: stop-color 400ms ease;
+}
+
+.jarvis-atom-core {
+  transform-origin: 0 0;
+  animation: var(--atom-core-anim);
+}
+
+.jarvis-atom-core-glow {
+  opacity: var(--atom-glow-opacity);
+  transition: opacity 400ms ease;
+}
+
 /* Status pill dot & 7-bar staggered equalizer */
 .status-dot-pulse {
   animation: dot-pulse 1.6s ease-in-out infinite;
@@ -737,6 +873,10 @@
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.03); }
 }
+@keyframes atom-core-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
 @keyframes orb-halo-breathe {
   0%, 100% { transform: scale(0.94); opacity: 0.38; }
   50% { transform: scale(1.08); opacity: 0.64; }
@@ -798,6 +938,9 @@
   --inf-stop-mid: #f59e0b;
   --inf-dot: #5b21b6;
   --inf-glow: rgba(245, 158, 11, 0.3);
+  --atom-glow-opacity: 0.6;
+  --atom-filter-opacity: 0.9;
+  --atom-outline-opacity: 0.3;
 }
 
 [data-theme="light"] .orb-stage[data-state="thinking"] {
@@ -808,6 +951,9 @@
   --inf-stop-mid: #f59e0b;
   --inf-dot: #f59e0b;
   --inf-glow: rgba(245, 158, 11, 0.55);
+  --atom-glow-opacity: 0.6;
+  --atom-filter-opacity: 1;
+  --atom-outline-opacity: 0.3;
 }
 
 [data-theme="light"] .orb-stage[data-state="disconnected"],
@@ -817,6 +963,9 @@
   --inf-stop-edge: #6b7280;
   --inf-stop-mid: #6b7280;
   --inf-glow: rgba(107, 114, 128, 0);
+  --atom-glow-opacity: 0.25;
+  --atom-filter-opacity: 0.6;
+  --atom-outline-opacity: 0;
 }
 
 [data-theme="light"] .orb-stage canvas {
@@ -909,5 +1058,10 @@
   .user-bubble:hover,
   .quick-chip:not(:disabled):hover {
     transform: none !important;
+  }
+
+  .jarvis-atom-orbit,
+  .jarvis-atom-core {
+    animation: none !important;
   }
 }

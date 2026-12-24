@@ -9,11 +9,24 @@ import pytest
 from tools import apps, reminders, time_tool, wikipedia
 
 
-def test_get_time_returns_speech_friendly_string() -> None:
-    """get_time returns a non-empty human-readable date and time."""
+def test_get_time_returns_speech_friendly_string(monkeypatch) -> None:
+    """get_time returns a non-empty human-readable IST date and time."""
+    monkeypatch.delenv("ZAARA_TIMEZONE", raising=False)
     now_str = time_tool.get_time()
-    assert "at " in now_str
     assert any(period in now_str for period in ("AM", "PM"))
+    assert any(
+        day in now_str
+        for day in (
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday",
+        )
+    )
+    assert "(IST)" in now_str
 
 
 def test_wikipedia_search_returns_first_three_sentences_and_handles_404(monkeypatch) -> None:

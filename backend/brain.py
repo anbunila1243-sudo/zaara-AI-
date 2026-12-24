@@ -26,7 +26,10 @@ SYSTEM_PROMPT = (
     "Always reply in the same language the user used (Tamil in Tamil script if the user used Tamil, "
     "or English if the user used English). "
     "Use the available tools whenever you need current time, calculations, weather, Wikipedia info, "
-    "reminders, notes, long-term memory, allowlisted apps, or YouTube search, and never fabricate tool outputs."
+    "reminders, notes, long-term memory, allowlisted apps, or YouTube search, and never fabricate tool outputs. "
+    "For current events, news, office holders, prices, scores, or anything that may have changed, "
+    "call web_search first and answer from its results. Mention the source name. "
+    "If the results do not answer the question, say so instead of guessing."
 )
 
 
@@ -46,6 +49,34 @@ def _serialize_tool_calls(tool_calls: list[Any]) -> list[dict[str, Any]]:
             }
         )
     return serialized
+
+
+def _normalize_tool_call_key(fn_name: str, raw_args: Any) -> tuple[str, str]:
+    """Return a canonical (tool_name, args_json) key for deduplicating failed tool calls."""
+    if raw_args is None:
+        normalized_args = "{}"
+    elif isinstance(raw_args, str):
+        stripped = raw_args.strip()
+        if not stripped:
+            normalized_args = "{}"
+        else:
+            try:
+                parsed = json.loads(stripped)
+            except json.JSONDecodeError:
+                normalized_args = stripped
+            else:
+                normalized_args = json.dumps(parsed, sort_keys=True, ensure_ascii=False)
+    elif isinstance(raw_args, dict):
+        normalized_args = json.dumps(raw_args, sort_keys=True, ensure_ascii=False)
+    else:
+        normalized_args = str(raw_args)
+    return (fn_name, normalized_args)
+
+
+def _should_block_repeat_call(result: str) -> bool:
+    """Return True if repeating the same tool with identical arguments should be skipped."""
+    cleaned = result.strip()
+    return cleaned == "No live results found" or cleaned.startswith("Invalid arguments")
 
 
 def _latest_user_message(history: list[dict[str, Any]]) -> str:
@@ -251,14 +282,75 @@ class Brain:
         except Exception:  # noqa: BLE001 - auto-save failure must never break a turn
             logger.exception("Auto-save memory fallback failed.")
 
+    def _find_tool_schema(self, fn_name: str) -> dict[str, Any] | None:
+        """Return the registered schema matching `fn_name`, if present."""
+        for schema in self.registry.get_schemas():
+            if schema.get("function", {}).get("name") == fn_name:
+                return schema
+        return None
+
+    def _validate_tool_args(self, fn_name: str, raw_args: Any) -> str | None:
+        """Validate raw tool arguments against JSON syntax and schema requirements."""
+        if raw_args is None:
+            parsed: Any = {}
+        elif isinstance(raw_args, str):
+            try:
+                parsed = json.loads(raw_args) if raw_args.strip() else {}
+            except json.JSONDecodeError as exc:
+                return (
+                    f"Invalid arguments for {fn_name}: invalid JSON ({exc.msg}). "
+                    "Retry with the required fields."
+                )
+        else:
+            parsed = raw_args
+
+        if not isinstance(parsed, dict):
+            return (
+                f"Invalid arguments for {fn_name}: arguments must be a JSON object. "
+                "Retry with the required fields."
+            )
+
+        schema = self._find_tool_schema(fn_name)
+        if schema is None:
+            return None
+
+        params = schema.get("function", {}).get("parameters", {})
+        required = params.get("required") or []
+        missing = [
+            key
+            for key in required
+            if key not in parsed or parsed[key] is None
+        ]
+        if missing:
+            return (
+                f"Invalid arguments for {fn_name}: missing required key(s) "
+                f"{', '.join(missing)}. Retry with the required fields."
+            )
+
+        if params.get("additionalProperties") is False:
+            props = params.get("properties") or {}
+            extra = [key for key in parsed if key not in props]
+            if extra:
+                return (
+                    f"Invalid arguments for {fn_name}: unexpected key(s) "
+                    f"{', '.join(extra)}. Retry with the required fields."
+                )
+
+        return None
+
     def _dispatch_tool(
         self,
         fn_name: str,
         raw_args: Any,
         on_tool_call: Callable[[str, str], Any] | None = None,
     ) -> str:
-        """Dispatch a tool via the registry and notify optional tool-call callback."""
-        result = self.registry.dispatch(fn_name, raw_args)
+        """Validate tool arguments, dispatch via registry, and notify callback."""
+        validation_error = self._validate_tool_args(fn_name, raw_args)
+        if validation_error is not None:
+            logger.warning(validation_error)
+            result = validation_error
+        else:
+            result = self.registry.dispatch(fn_name, raw_args)
         callback = on_tool_call if on_tool_call is not None else self.on_tool_call
         if callback is not None:
             try:
@@ -292,6 +384,7 @@ class Brain:
         ]
         schemas = self.registry.get_schemas()
         called_remember = False
+        blocked_tool_calls: dict[tuple[str, str], str] = {}
 
         for iteration in range(1, self.max_iterations + 1):
             logger.debug("Brain iteration %d/%d (model=%s)", iteration, self.max_iterations, self.model)
@@ -303,7 +396,32 @@ class Brain:
                 request_kwargs["tools"] = schemas
                 request_kwargs["tool_choice"] = "auto"
 
-            response = client.chat.completions.create(**request_kwargs)
+            try:
+                response = client.chat.completions.create(**request_kwargs)
+            except Exception as exc:  # noqa: BLE001 - recover gracefully on Groq 400 tool schema validation
+                err_text = str(exc)
+                lowered = err_text.lower()
+                if (
+                    "tool call validation failed" not in lowered
+                    and "tool_use_failed" not in lowered
+                ):
+                    raise
+                logger.warning(
+                    "Tool call schema validation failed on iteration %d: %s",
+                    iteration,
+                    err_text,
+                )
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "Invalid arguments for tool call: missing or invalid required fields. "
+                            "Retry with the required fields."
+                        ),
+                    }
+                )
+                continue
+
             message = response.choices[0].message
             tool_calls = getattr(message, "tool_calls", None) or []
 
@@ -326,8 +444,23 @@ class Brain:
                 fn = getattr(tc, "function", None)
                 fn_name = getattr(fn, "name", "")
                 raw_args = getattr(fn, "arguments", "{}")
-                logger.info("Dispatching tool '%s'", fn_name)
-                result = self._dispatch_tool(fn_name, raw_args, on_tool_call=on_tool_call)
+                call_key = _normalize_tool_call_key(fn_name, raw_args)
+                prior_failure = blocked_tool_calls.get(call_key)
+                if prior_failure is not None:
+                    logger.info(
+                        "Skipping repeated failed tool call '%s' with identical arguments",
+                        fn_name,
+                    )
+                    result = (
+                        f"Skipped duplicate call to {fn_name} with the same arguments "
+                        f"because it already returned '{prior_failure}'. "
+                        "Use different arguments or answer without calling this tool."
+                    )
+                else:
+                    logger.info("Dispatching tool '%s'", fn_name)
+                    result = self._dispatch_tool(fn_name, raw_args, on_tool_call=on_tool_call)
+                    if _should_block_repeat_call(result):
+                        blocked_tool_calls[call_key] = result
                 if fn_name == "remember":
                     called_remember = True
                     if result.startswith("I'll remember that: "):
@@ -346,9 +479,28 @@ class Brain:
                     }
                 )
 
+        logger.warning(
+            "Brain reached max_iterations=%d; making final LLM call without tools",
+            self.max_iterations,
+        )
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "Answer now using the tool results you already have. "
+                    "Do not call any more tools. If the results are not enough, say so briefly."
+                ),
+            }
+        )
+        final_response = client.chat.completions.create(
+            model=self.model,
+            messages=messages,
+            tools=None,
+        )
+        final_message = final_response.choices[0].message
+        reply = (getattr(final_message, "content", None) or "").strip()
         self._maybe_auto_save_memory(history, called_remember)
-        logger.warning("Brain stopped after reaching max_iterations=%d", self.max_iterations)
-        return "I reached the maximum tool steps for this request. Please try asking in a simpler way."
+        return reply
 
 
 def run_turn(

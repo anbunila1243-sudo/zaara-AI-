@@ -60,6 +60,10 @@ HTTP_TIMEOUT_SECONDS: float = 5.0
 REMINDER_MAX_MINUTES: float = 1440.0
 NOTES_LIST_LIMIT: int = 20
 
+# Web search
+WEB_SEARCH_TIMEOUT_SECONDS: int = 8
+WEB_SEARCH_MAX_RESULTS: int = 5
+
 # Phase 3: Multilingual semantic memory
 # Primary fastembed model: "intfloat/multilingual-e5-small" (384 dims)
 # Fallback sentence-transformers model (used when fastembed/onnxruntime is unavailable,
@@ -92,6 +96,27 @@ def _get_int_env(name: str, default: int) -> int:
     except ValueError:
         logger.warning("Invalid int for %s=%r; using default %s", name, raw, default)
         return default
+
+
+def parse_bool_env(raw: str | None, default: bool) -> bool:
+    """Parse a boolean string value, falling back to default if empty or invalid."""
+    if raw is None or not raw.strip():
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    logger.warning("Invalid boolean value %r; using default %s", raw, default)
+    return default
+
+
+def _get_bool_env(name: str, default: bool) -> bool:
+    """Read a boolean environment variable, falling back to default if invalid."""
+    return parse_bool_env(os.getenv(name), default)
+
+
+WEB_SEARCH_ENABLED: bool = _get_bool_env("WEB_SEARCH_ENABLED", True)
 
 
 def _is_lan_enabled() -> bool:
@@ -226,6 +251,7 @@ class Settings:
     db_path: Path = DB_PATH
     reminder_max_minutes: float = REMINDER_MAX_MINUTES
     notes_list_limit: int = NOTES_LIST_LIMIT
+    web_search_enabled: bool = WEB_SEARCH_ENABLED
     allowed_apps: dict[str, list[str]] = field(
         default_factory=lambda: {k: list(v) for k, v in ALLOWED_APPS.items()}
     )
@@ -287,6 +313,7 @@ class Settings:
                 "JARVIS_REMINDER_MAX_MINUTES", REMINDER_MAX_MINUTES
             ),
             notes_list_limit=_get_int_env("JARVIS_NOTES_LIST_LIMIT", NOTES_LIST_LIMIT),
+            web_search_enabled=_get_bool_env("WEB_SEARCH_ENABLED", WEB_SEARCH_ENABLED),
             memory_top_k=_get_int_env(
                 "MEMORY_TOP_K",
                 _get_int_env("JARVIS_MEMORY_TOP_K", MEMORY_TOP_K),

@@ -11,6 +11,7 @@ import requests
 from api import routes
 import config
 from config import ALLOWED_URLS, Settings
+from security import SlidingWindowRateLimiter
 from server import create_app
 
 
@@ -272,6 +273,7 @@ def test_tts_api_selects_voice_rates_caches_and_validates_length(
     monkeypatch.setattr(routes.edge_tts, "Communicate", FakeCommunicate)
 
     client = _make_client(tmp_path)
+    monkeypatch.setattr(client.app.state, "rate_limiter", SlidingWindowRateLimiter())
 
     en_resp = client.post("/api/tts", json={"text": "Hello Jarvis"})
     assert en_resp.status_code == 200
@@ -301,7 +303,10 @@ def test_tts_api_selects_voice_rates_caches_and_validates_length(
     too_long = client.post("/api/tts", json={"text": "a" * 1001})
     assert too_long.status_code == 400
 
+    # Reset rate limiter buckets between cache-capacity batches (55 requests > 30/min limit).
     for idx in range(55):
+        if idx % 25 == 0:
+            client.app.state.rate_limiter._buckets.clear()
         resp = client.post("/api/tts", json={"text": f"Phrase {idx}"})
         assert resp.status_code == 200
     assert len(client.app.state.tts_cache) == 50

@@ -12,6 +12,7 @@ tokenizers>=0.20.0,<1.0.0
 tqdm>=4.66.0
 
 # Phase 2 dependencies (brain & tools)
+duckduckgo-search>=6.0.0
 groq>=1.0.0
 plyer>=2.1.0
 requests>=2.32.0

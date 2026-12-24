@@ -10,6 +10,7 @@ from tools import (
     reminders,
     time_tool,
     weather,
+    web_search,
     wikipedia,
 )
 from tools.registry import default_registry, dispatch, get_schemas, tool
@@ -26,5 +27,6 @@ __all__ = [
     "time_tool",
     "tool",
     "weather",
+    "web_search",
     "wikipedia",
 ]
